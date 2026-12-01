@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { DomainCostSummary } from "../components/cockpit/DomainCostSummary";
+import { CollapsibleSection } from "../components/CollapsibleSection";
 import { Flex, Grid, Divider } from "@dynatrace/strato-components/layouts";
 import { Heading, Text } from "@dynatrace/strato-components/typography";
 import { MeterbarIcon } from "@dynatrace/strato-icons";
@@ -39,7 +41,7 @@ interface ApplicationsProps {
 
 const consumptionIcon = <MeterbarIcon style={{ width: 16, height: 16 }} />;
 
-export const Applications: React.FC<ApplicationsProps> = ({ timeRange }) => {
+const ApplicationsDetail: React.FC<ApplicationsProps> = ({ timeRange }) => {
   // Sourced from dt.system.events (BILLING_USAGE_EVENT) — the builtin:billing.*
   // metrics are empty in trial/sprint tenants.
   const rumQ       = useDql(useMemo(() => rumActivityQuery(timeRange),       [timeRange]));
@@ -73,13 +75,7 @@ export const Applications: React.FC<ApplicationsProps> = ({ timeRange }) => {
   const dduPerH   = perHour(totalDdu,       timeRange.hours);
 
   return (
-    <Flex flexDirection="column" gap={24} padding={24}>
-
-      {/* ── Header ── */}
-      <PageHeader
-        title="Applications"
-        subtitle={`RUM, Synthetic and AppEngine billing activity over the last ${timeRange.hours}h, from billing usage events.`}
-      />
+    <Flex flexDirection="column" gap={24}>
 
       {/* ── Activity Rate Summary ── */}
       <Flex flexDirection="column" gap={8}>
@@ -113,19 +109,6 @@ export const Applications: React.FC<ApplicationsProps> = ({ timeRange }) => {
           />
         </Flex>
       </Flex>
-
-      {/* ── Estimated Billing Cost ── */}
-      <Flex flexDirection="column" gap={8}>
-        <Heading level={3}>Estimated Billing Cost</Heading>
-        <Flex gap={12} flexWrap="wrap">
-          <KpiCard label="RUM Cost"        value={costs.isLoading ? "…" : money(rumCost)}    subLabel="Real User Monitoring (sessions)"   isLoading={costs.isLoading} error={costs.error} colorVariant="critical" info={kpiInfo(t, "rumCost")} />
-          <KpiCard label="Synthetic Cost"  value={costs.isLoading ? "…" : money(synthCost)}  subLabel="Browser Monitor (actions)"         isLoading={costs.isLoading} error={costs.error} colorVariant="critical" info={kpiInfo(t, "syntheticCost")} />
-          <KpiCard label="AppEngine Cost"  value={costs.isLoading ? "…" : money(appEngCost)} subLabel="Functions (invocations)"           isLoading={costs.isLoading} error={costs.error} colorVariant="critical" info={kpiInfo(t, "appEngineCost")} />
-        </Flex>
-      </Flex>
-
-      <Divider />
-
       {/* ── RUM ── */}
       <Heading level={3}>Real User Monitoring</Heading>
       <Grid gridTemplateColumns="repeat(auto-fit, minmax(420px, 1fr))" gap={16}>
@@ -180,10 +163,31 @@ export const Applications: React.FC<ApplicationsProps> = ({ timeRange }) => {
         <TopContributors title="Top Endpoints (6h)" unit="cost" color={chartColor(0)} rows={toRows(topEndpointsQ.data)} isLoading={topEndpointsQ.isLoading} error={topEndpointsQ.error} sectionCost={costs.isLoading ? undefined : money(traceCost)} costForShare={shareCost(traceCost)} gate={{ active: offendersOn, onLoad: () => setOffendersOn(true), note: t("gate.note"), cta: t("gate.cta") }} />
         <TopContributors title="Top Operations (6h)" unit="cost" color={chartColor(5)} rows={toRows(topOpsQ.data)} isLoading={topOpsQ.isLoading} error={topOpsQ.error} sectionCost={costs.isLoading ? undefined : money(traceCost)} costForShare={shareCost(traceCost)} gate={{ active: offendersOn, onLoad: () => setOffendersOn(true), note: t("gate.note"), cta: t("gate.cta") }} />
       </Grid>
-
-      <Divider />
-      {/* Cost attribution for app-facing capabilities (RUM / synthetic / AppEngine). */}
-      <CapabilityCostPanel include={tabIncludes("applications")} />
     </Flex>
   );
 };
+
+const includeApplications = (cap: string) => ["real user monitoring", "browser monitor", "http monitor", "third-party synthetic", "digital experience", "appengine", "automation"].some((p) => cap.toLowerCase().startsWith(p));
+
+/** Applications — cost first (cockpit pattern), volumes and offenders on demand. */
+export const Applications: React.FC<ApplicationsProps> = ({ timeRange }) => (
+  <Flex flexDirection="column" gap={24} padding={24} style={{ maxWidth: 1480 }}>
+    <PageHeader title="Applications" subtitle="What RUM, Synthetic, AppEngine and automations cost, what changed, and the activity behind it." />
+    <DomainCostSummary area="Digital experience & platform" include={includeApplications} />
+    <CollapsibleSection title="Activity & top traffic" summary="RUM sessions, synthetic executions, AppEngine invocations and top endpoints over the billing window">
+      <ApplicationsDetail timeRange={timeRange} />
+    </CollapsibleSection>
+  </Flex>
+);
+
+export { includeApplications };
+
+/** Applications area body (no page chrome) — rendered inside "Observability & Apps". */
+export const ApplicationsArea: React.FC<ApplicationsProps> = ({ timeRange }) => (
+  <>
+    <DomainCostSummary area="Digital experience & platform" include={includeApplications} />
+    <CollapsibleSection title="Activity & top traffic" summary="RUM sessions, synthetic executions, AppEngine invocations and top endpoints over the billing window">
+      <ApplicationsDetail timeRange={timeRange} />
+    </CollapsibleSection>
+  </>
+);

@@ -1,3 +1,4 @@
+import { rateSourceLabel } from "../constants/rateCard";
 import React, { useMemo } from "react";
 import { Flex, Grid } from "@dynatrace/strato-components/layouts";
 import { Heading, Text } from "@dynatrace/strato-components/typography";
@@ -155,7 +156,7 @@ export const KubernetesSection: React.FC<{ timeRange: TimeRangeOption }> = ({ ti
       <Heading level={5} style={{ marginTop: 8 }}>Nodes — License Consumption &amp; Cost</Heading>
       <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>
         Real Full-Stack consumption (gibibyte-hours) billed per cluster node, priced with the
-        {rateCard.source === "account" ? " account" : " default"} rate card. Window: last {timeRange.hours}h.
+        {" "}{rateSourceLabel(rateCard.source).toLowerCase()}. Window: last {timeRange.hours}h.
       </Text>
       <CostTable
         loading={nodeListQ.isLoading}

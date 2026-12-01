@@ -1,7 +1,6 @@
 import React, { useMemo } from "react";
 import { Flex } from "@dynatrace/strato-components/layouts";
 import { Heading, Text } from "@dynatrace/strato-components/typography";
-import { Button } from "@dynatrace/strato-components/buttons";
 import { DataTable } from "@dynatrace/strato-components-preview/tables";
 import Colors from "@dynatrace/strato-design-tokens/colors";
 import { useCurrency } from "../context/CurrencyContext";
@@ -151,16 +150,26 @@ export const QuerySpenderTable: React.FC<QuerySpenderTableProps> = ({
   return (
     <Flex flexDirection="column" gap={12}>
       <Flex justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={8}>
-        <Heading level={3} style={{ margin: 0 }}>{title}</Heading>
-        <Flex gap={8}>
+        <Heading level={4} style={{ margin: 0 }}>{title}</Heading>
+        <Flex gap={6}>
           {axes.map((a) => (
-            <Button
+            <button
               key={a.key}
-              variant={axis === a.key ? "emphasized" : "default"}
+              type="button"
               onClick={() => onAxisChange(a.key)}
+              style={{
+                border: `1px solid ${axis === a.key ? Colors.Border.Primary.Accent : Colors.Border.Neutral.Default}`,
+                background: axis === a.key ? Colors.Background.Container.Primary.Default : "transparent",
+                color: Colors.Text.Neutral.Default,
+                borderRadius: 999,
+                padding: "6px 14px",
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
             >
               {a.label}
-            </Button>
+            </button>
           ))}
         </Flex>
       </Flex>
@@ -169,13 +178,15 @@ export const QuerySpenderTable: React.FC<QuerySpenderTableProps> = ({
           {t("query.dash.note")}
         </Text>
       )}
-      {isLoading ? (
-        <Text>Loading…</Text>
-      ) : rows.length === 0 && axis === "dashboard" ? (
-        <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>{t("query.dash.none")}</Text>
-      ) : (
-        <DataTable data={rows} columns={columns} sortable resizable />
-      )}
+      <div style={{ borderRadius: 16, border: `1px solid ${Colors.Border.Neutral.Default}`, background: Colors.Background.Surface.Default, padding: 12, overflow: "hidden" }}>
+        {isLoading ? (
+          <Text className="cc-pulse">Loading…</Text>
+        ) : rows.length === 0 && axis === "dashboard" ? (
+          <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>{t("query.dash.none")}</Text>
+        ) : (
+          <DataTable data={rows} columns={columns} sortable resizable />
+        )}
+      </div>
     </Flex>
   );
 };

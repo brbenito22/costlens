@@ -161,3 +161,8 @@ export function unitForCapability(quotedUnitOfMeasure: string): BillingUnit {
   if (u.includes("gibibyte")) return "gib"; // gibibytes / gibibytes-scanned
   return "count"; // no measurable billed quantity exposed in usage events
 }
+
+/** Human label for where prices come from. */
+export function rateSourceLabel(source: RateCardType): string {
+  return source === "account" ? "Account rate card" : "Default rate card";
+}

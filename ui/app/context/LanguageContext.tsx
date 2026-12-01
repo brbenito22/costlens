@@ -14,21 +14,12 @@ const LanguageContext = createContext<LanguageState>({
   t: (key) => String(key),
 });
 
-const STORAGE_KEY = "costcenter.lang";
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [lang, setLangState] = useState<Lang>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved === "en" || saved === "pt") return saved;
-    } catch { /* ignore */ }
-    return "en";
-  });
+  // English only — the language toggle was removed by request.
+  const [lang, setLangState] = useState<Lang>("en");
 
-  const setLang = useCallback((l: Lang) => {
-    setLangState(l);
-    try { localStorage.setItem(STORAGE_KEY, l); } catch { /* ignore */ }
-  }, []);
+  const setLang = useCallback((_l: Lang) => setLangState("en"), []);
 
   const t = useCallback(
     (key: StringKey, vars?: Record<string, string | number>) => {

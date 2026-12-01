@@ -1,6 +1,9 @@
 import React from "react";
-import { Flex } from "@dynatrace/strato-components/layouts";
-import { KpiCard } from "./KpiCard";
+import { Grid } from "@dynatrace/strato-components/layouts";
+import Colors from "@dynatrace/strato-design-tokens/colors";
+import { Tile } from "./cockpit/CostHero";
+import { SEVERITY_STYLE } from "./cockpit/theme";
+import { chartColor } from "../constants/palette";
 import { useCurrency } from "../context/CurrencyContext";
 import { useLang } from "../context/LanguageContext";
 import { fmtNum, fmtGib, fmtInt } from "../utils/format";
@@ -13,52 +16,50 @@ function reconLabel(reconPct: number | null, t: (k: "query.recon.match" | "query
   return `${reconPct > 0 ? "+" : ""}${fmtNum(reconPct)}% ${t("query.recon.off")}`;
 }
 
+/** Green / amber / red accent from a GiB size and two thresholds. */
+const sizeAccent = (gib: number, warn: number, crit: number) =>
+  gib >= crit ? SEVERITY_STYLE.critical.border : gib >= warn ? SEVERITY_STYLE.warning.border : SEVERITY_STYLE.positive.border;
+
 /**
- * Headline KPI row for the Query Cost tab: total spend (with its
- * reconciliation against the official figure), the official cost itself when
- * exposed, scanned volume, query count, and the two "shape" signals — average
- * and largest single query — that tell a badly written query from a busy one.
+ * Headline numbers for the Query Cost tab, in the same tile style as the
+ * cockpit: spend (reconciled with the official figure), volume scanned, how
+ * many queries, and the two "shape" signals — average and largest single
+ * query — that separate a badly written query from a merely busy one.
  */
 export const QueryCostKpis: React.FC<{ q: QueryCostState }> = ({ q }) => {
   const { money } = useCurrency();
   const { t } = useLang();
-
   const avgAll = q.totalQueries > 0 ? q.totalGib / q.totalQueries : 0;
+  const loading = q.isLoading;
 
   return (
-    <Flex gap={12} flexWrap="wrap">
-      <KpiCard
+    <Grid gridTemplateColumns="repeat(auto-fit, minmax(210px, 1fr))" gap={16}>
+      <Tile
         label={t("query.total")}
-        value={q.isLoading ? "…" : money(q.totalCost)}
-        subLabel={reconLabel(q.reconPct, t)}
-        isLoading={q.isLoading}
-        error={q.error}
+        accent={Colors.Border.Primary.Accent}
+        loading={loading}
+        value={q.error ? "N/A" : money(q.totalCost)}
+        sub={reconLabel(q.reconPct, t) ?? "Grail query spend in the billing window"}
       />
       {q.officialQueryCost !== null && (
-        <KpiCard
-          label={t("query.official")}
-          value={money(q.officialQueryCost)}
-          subLabel="Subscription API"
-          colorVariant="positive"
-        />
+        <Tile label={t("query.official")} accent={SEVERITY_STYLE.positive.border} value={money(q.officialQueryCost)} sub="Subscription API" />
       )}
-      <KpiCard label={t("query.scanned")} value={q.isLoading ? "…" : fmtGib(q.totalGib)} isLoading={q.isLoading} />
-      <KpiCard label={t("query.count")} value={q.isLoading ? "…" : fmtInt(q.totalQueries)} isLoading={q.isLoading} />
-      <KpiCard
+      <Tile label={t("query.scanned")} accent={chartColor(0)} loading={loading} value={fmtGib(q.totalGib)} sub="data read by all queries" />
+      <Tile label={t("query.count")} accent={chartColor(2)} loading={loading} value={fmtInt(q.totalQueries)} sub={q.aiQueries > 0 ? `${fmtInt(q.aiQueries)} from AI / Davis` : "distinct query executions"} />
+      <Tile
         label={t("query.avg")}
-        value={q.isLoading ? "…" : fmtGib(avgAll)}
-        isLoading={q.isLoading}
-        colorVariant={avgAll >= 10 ? "warning" : "positive"}
+        accent={sizeAccent(avgAll, 10, 100)}
+        loading={loading}
+        value={fmtGib(avgAll)}
+        sub={avgAll >= 10 ? "heavy on average — add early filters" : "healthy average size"}
       />
-      <KpiCard
+      <Tile
         label={t("query.biggest")}
-        value={q.isLoading ? "…" : fmtGib(q.maxGib)}
-        isLoading={q.isLoading}
-        colorVariant={q.maxGib >= 100 ? "critical" : q.maxGib >= 10 ? "warning" : "positive"}
+        accent={sizeAccent(q.maxGib, 10, 100)}
+        loading={loading}
+        value={fmtGib(q.maxGib)}
+        sub={q.maxGib >= 100 ? "a single query scanned a lot — check below" : "no runaway query"}
       />
-      {q.aiQueries > 0 && (
-        <KpiCard label={t("query.ai")} value={q.isLoading ? "…" : fmtInt(q.aiQueries)} isLoading={q.isLoading} />
-      )}
-    </Flex>
+    </Grid>
   );
 };

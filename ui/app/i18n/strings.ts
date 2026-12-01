@@ -78,7 +78,7 @@ export const STRINGS = {
   // ── Cost over time + period comparison (Billing tab) ──────────────────────
   "billing.trend.title": { en: "Cost over time", pt: "Custo ao longo do tempo" },
   "billing.trend.subtitle": {
-    en: "Total estimated cost per {bin} across all priced capabilities. Click any capability card below for its own trend and period comparison.",
+    en: "Total estimated cost per {bin} across all priced capabilities. Click any capability in the comparison below for its own trend.",
     pt: "Custo total estimado por {bin} somando todas as capabilities precificadas. Clique em qualquer card de capability abaixo para ver a tendência e a comparação de período dela.",
   },
   "billing.trend.vsPrev": { en: "vs previous {window}", pt: "vs {window} anteriores" },
@@ -96,7 +96,7 @@ export const STRINGS = {
     pt: "Ingest é só uma das quantidades cobradas. Capabilities de host (Full-Stack, Infrastructure) cobram por GiB-hora / host-hora — elas não mudam quando você corta volume de trace ou log. Retain cobra o volume já armazenado (GiB-dias), então reage devagar, apenas conforme o dado antigo expira da retenção.",
   },
   "billing.why.p2": {
-    en: "Use the per-capability trend (click a card) to see WHERE cost actually moved: an ingest cut shows in \"… - Ingest & Process\" within hours, while host and retain lines stay flat. If the total didn't move, the savings were real but small relative to host-based cost.",
+    en: "Use the per-capability trend (click a row in the comparison) to see WHERE cost actually moved: an ingest cut shows in \"… - Ingest & Process\" within hours, while host and retain lines stay flat. If the total didn't move, the savings were real but small relative to host-based cost.",
     pt: "Use a tendência por capability (clique num card) para ver ONDE o custo realmente se moveu: um corte de ingest aparece em \"… - Ingest & Process\" em horas, enquanto as linhas de host e retain ficam estáveis. Se o total não se moveu, a economia foi real, mas pequena em relação ao custo de host.",
   },
   "billing.cards.hint": {
@@ -413,14 +413,14 @@ export const STRINGS = {
   },
   // Cloud tab — page subtitle
   "cloud.subtitle": {
-    en: "Cloud provider footprint and managed services monitored by Dynatrace. Host and Kubernetes license cost lives in the Infrastructure & K8s tab.",
+    en: "Cloud provider footprint and managed services monitored by Dynatrace. Host and Kubernetes license cost is in the Hosts and Kubernetes sections above.",
     pt: "Footprint dos provedores de cloud e serviços gerenciados monitorados pelo Dynatrace. Custo de licença de host e Kubernetes vive na aba Infrastructure & K8s.",
   },
   // Cloud integration section (legacy — kept for compat with any other consumer)
   "cloud.integrationTitle": { en: "Cloud Integration Consumption & Cost", pt: "Consumo e Custo da Integração de Cloud" },
   "cloud.serviceMetricTitle": { en: "Cloud Service Metric Consumption (DDU) by service", pt: "Consumo de Métricas de Serviços de Cloud (DDU) por serviço" },
   "cloud.costNote": {
-    en: "This tab covers the direct cloud integration (AWS CloudWatch / Azure Monitor / Google Cloud). Connected cloud services (RDS, Lambda, S3, etc.) carry no OneAgent and are billed by the metric data points they ingest — there is no per-service billing SKU. Cloud VMs/hosts that run OneAgent (EC2 / Azure VM / GCE) are NOT shown here to avoid double counting: their Full-Stack / Infrastructure cost is in the Infrastructure & K8s tab.",
+    en: "This section covers the direct cloud integration (AWS CloudWatch / Azure Monitor / Google Cloud). Connected cloud services (RDS, Lambda, S3, etc.) carry no OneAgent and are billed by the metric data points they ingest — there is no per-service billing SKU. Cloud VMs/hosts that run OneAgent (EC2 / Azure VM / GCE) are NOT shown here to avoid double counting: their Full-Stack / Infrastructure cost is in the Hosts section.",
     pt: "Esta aba cobre a integração direta de cloud (AWS CloudWatch / Azure Monitor / Google Cloud). Os serviços de cloud conectados (RDS, Lambda, S3, etc.) não têm OneAgent e são cobrados pelos data points de métrica que ingerem — não existe SKU de billing por serviço. VMs/hosts de cloud que rodam OneAgent (EC2 / Azure VM / GCE) NÃO aparecem aqui para evitar dupla contagem: o custo Full-Stack / Infrastructure deles está na aba Infrastructure & K8s.",
   },
   // Cloud metrics (DPS billing) section — new
@@ -429,12 +429,12 @@ export const STRINGS = {
     pt: "Métricas de cloud — cobradas como “Metrics - Ingest & Process”",
   },
   "cloud.metricsNote": {
-    en: "In DPS-priced tenants, cloud-service metric consumption (CloudWatch, Azure Monitor, Google Cloud) is billed via “Metrics - Ingest & Process” (data_points) — not via DDU. This aggregate is the direct cost signal for the integration; per-cloud-service attribution requires integration-side dimensions that billing does not expose. Cloud host cost (OneAgent Full-Stack / Infrastructure) remains attributed on the Infrastructure & K8s tab.",
+    en: "In DPS-priced tenants, cloud-service metric consumption (CloudWatch, Azure Monitor, Google Cloud) is billed via “Metrics - Ingest & Process” (data_points) — not via DDU. This aggregate is the direct cost signal for the integration; per-cloud-service attribution requires integration-side dimensions that billing does not expose. Cloud host cost (OneAgent Full-Stack / Infrastructure) remains attributed in the Hosts section.",
     pt: "Em tenants DPS, o consumo de métricas dos serviços de cloud (CloudWatch, Azure Monitor, Google Cloud) é cobrado via “Metrics - Ingest & Process” (data_points) — não via DDU. Esse agregado é o sinal direto de custo da integração; atribuição por serviço de cloud requer dimensões da integração que o billing não expõe. O custo de host de cloud (OneAgent Full-Stack / Infrastructure) continua atribuído na aba Infrastructure & K8s.",
   },
   // Existing empty-state note (kept for compat) — shown when NO providers show inventory
   "cloud.noIntegration": {
-    en: "No cloud integration is connected yet. Connect AWS CloudWatch, Azure Monitor or Google Cloud and the monitored services and their metric consumption will populate here automatically. Cloud host (OneAgent) cost stays in the Infrastructure & K8s tab.",
+    en: "No cloud integration is connected yet. Connect AWS CloudWatch, Azure Monitor or Google Cloud and the monitored services and their metric consumption will populate here automatically. Cloud host (OneAgent) cost stays in the Hosts section.",
     pt: "Nenhuma integração de cloud conectada ainda. Conecte AWS CloudWatch, Azure Monitor ou Google Cloud e os serviços monitorados e seu consumo de métricas vão popular aqui automaticamente. O custo de host de cloud (OneAgent) permanece na aba Infrastructure & K8s.",
   },
   // Root-level empty state (shown at top of Cloud tab, above metrics section)
@@ -454,7 +454,7 @@ export const STRINGS = {
     pt: "Não foi possível carregar as entidades deste serviço.",
   },
   "cloud.sheet.noteHostBacked": {
-    en: "Hosts backed by OneAgent (EC2 / Azure VM / GCE), priced by their per-host billing (Full-Stack GiB-hours or Infrastructure host-hours × rate card). This is the SAME cost already attributed on the Infrastructure & K8s tab, shown here per cloud service — it is not an additional charge, so do not add the two together.",
+    en: "Hosts backed by OneAgent (EC2 / Azure VM / GCE), priced by their per-host billing (Full-Stack GiB-hours or Infrastructure host-hours × rate card). This is the SAME cost already attributed in the Hosts section, shown here per cloud service — it is not an additional charge, so do not add the two together.",
     pt: "Hosts com OneAgent (EC2 / Azure VM / GCE), precificados pelo billing por host (Full-Stack GiB-horas ou Infrastructure host-horas × rate card). Este é o MESMO custo já atribuído na aba Infrastructure & K8s, exibido aqui por serviço de cloud — não é uma cobrança adicional, portanto não some os dois.",
   },
   "cloud.sheet.noteManaged": {
@@ -553,6 +553,144 @@ export const STRINGS = {
     en: "Detected services. Services are not billed directly — their underlying hosts and tracing volume are.",
     pt: "Serviços detectados. Serviços não são cobrados diretamente — o que é cobrado são os hosts subjacentes e o volume de tracing.",
   },
+  // ── Cost Cockpit (landing view) ───────────────────────────────────────────
+  "cockpit.title": { en: "Cost Cockpit", pt: "Cockpit de Custos" },
+  "cockpit.subtitle": {
+    en: "How much you spend, what changed, and exactly where the money goes — in one screen.",
+    pt: "Quanto você gasta, o que mudou e para onde exatamente vai o dinheiro — em uma tela.",
+  },
+  "cockpit.rateSource.account": { en: "● Account rate card", pt: "● Rate card da conta" },
+  "cockpit.rateSource.default": { en: "● Default list prices", pt: "● Preços de lista padrão" },
+  "cockpit.rateSource.info": {
+    en: "Prices used to turn consumption into money. Configure the account rate card on the Billing tab to use your contract prices.",
+    pt: "Preços usados para transformar consumo em dinheiro. Configure o rate card da conta na aba Billing para usar os preços do contrato.",
+  },
+  "cockpit.error": { en: "Could not load billing data", pt: "Não foi possível carregar os dados de billing" },
+  "cockpit.loading": { en: "Loading…", pt: "Carregando…" },
+  "cockpit.showAll": { en: "Show all {n}", pt: "Ver todos ({n})" },
+  "cockpit.showLess": { en: "Show less", pt: "Ver menos" },
+  "cockpit.footer": {
+    en: "Source: Dynatrace billing usage events (dt.system.events) × rate card; official Subscription API values replace estimates when the account rate card is configured. The cockpit runs 4 queries (~0 GB scanned), shared with the Billing tab.",
+    pt: "Fonte: billing usage events do Dynatrace (dt.system.events) × rate card; valores oficiais da Subscription API substituem as estimativas quando o rate card da conta está configurado. O cockpit roda 4 consultas (~0 GB escaneados), compartilhadas com a aba Billing.",
+  },
+
+  "cockpit.domain.data": { en: "Observability data", pt: "Dados de observabilidade" },
+  "cockpit.domain.infra": { en: "Hosts & apps", pt: "Hosts e aplicações" },
+  "cockpit.domain.dem": { en: "Digital experience", pt: "Experiência digital" },
+  "cockpit.domain.platform": { en: "Platform & automation", pt: "Plataforma e automação" },
+  "cockpit.domain.other": { en: "Other", pt: "Outros" },
+
+  "cockpit.kpi.total": { en: "Total spend", pt: "Gasto total" },
+  "cockpit.kpi.total.info": {
+    en: "Sum of every billed capability in the billing window (same window and values as the Billing tab).",
+    pt: "Soma de todas as capabilities cobradas na janela de faturamento (mesma janela e valores da aba Billing).",
+  },
+  "cockpit.kpi.total.subAligned": { en: "Billing period since {from}", pt: "Período de faturamento desde {from}" },
+  "cockpit.kpi.total.sub30": { en: "Last 30 days", pt: "Últimos 30 dias" },
+  "cockpit.kpi.trend": { en: "Trend vs previous 30d", pt: "Tendência vs 30d anteriores" },
+  "cockpit.kpi.trend.info": {
+    en: "Last 30 days compared with the 30 days before. Up = spending more.",
+    pt: "Últimos 30 dias comparados com os 30 dias anteriores. Para cima = gastando mais.",
+  },
+  "cockpit.kpi.trend.sub": { en: "{cur} now · {prev} before", pt: "{cur} agora · {prev} antes" },
+  "cockpit.kpi.forecast": { en: "Monthly forecast", pt: "Projeção mensal" },
+  "cockpit.kpi.forecast.info": {
+    en: "Last 30 days normalized to a month (730h) — same basis as the Billing tab. The run-rate below uses only the last 7 complete days, so it reacts faster.",
+    pt: "Últimos 30 dias normalizados para um mês (730h) — mesma base da aba Billing. O run-rate abaixo usa só os últimos 7 dias completos, por isso reage mais rápido.",
+  },
+  "cockpit.kpi.forecast.sub": { en: "7-day run-rate: {rr}/month", pt: "Run-rate 7 dias: {rr}/mês" },
+  "cockpit.kpi.top": { en: "Biggest cost driver", pt: "Maior gerador de custo" },
+  "cockpit.kpi.top.info": {
+    en: "Share of the total taken by the single most expensive capability.",
+    pt: "Fatia do total consumida pela capability mais cara.",
+  },
+  "cockpit.kpi.signals": { en: "Signals", pt: "Sinalizações" },
+  "cockpit.kpi.signals.crit": { en: "critical", pt: "críticas" },
+  "cockpit.kpi.signals.warn": { en: "attention", pt: "atenção" },
+  "cockpit.kpi.signals.sub": { en: "Click to see what changed", pt: "Clique para ver o que mudou" },
+
+  "cockpit.signals.title": { en: "What needs attention", pt: "O que precisa de atenção" },
+  "cockpit.signals.subtitle": {
+    en: "Automatic findings: growth vs previous 30 days, new charges, daily spikes and concentration.",
+    pt: "Achados automáticos: crescimento vs 30 dias anteriores, novas cobranças, picos diários e concentração.",
+  },
+  "cockpit.signals.none": { en: "No relevant changes — spending is stable.", pt: "Nenhuma mudança relevante — o gasto está estável." },
+  "cockpit.signals.open": { en: "Open details", pt: "Ver detalhes" },
+  "cockpit.sev.all": { en: "All", pt: "Todos" },
+  "cockpit.sev.critical": { en: "Critical", pt: "Crítico" },
+  "cockpit.sev.warning": { en: "Attention", pt: "Atenção" },
+  "cockpit.sev.info": { en: "Info", pt: "Info" },
+  "cockpit.sev.positive": { en: "Savings", pt: "Economia" },
+
+  "cockpit.sig.envGrowth.title": { en: "Total spend up {pct}", pt: "Gasto total subiu {pct}" },
+  "cockpit.sig.envGrowth.body": {
+    en: "The environment costs {diff} more than in the previous 30 days. Look at the capabilities flagged below to find the source.",
+    pt: "O ambiente custa {diff} a mais que nos 30 dias anteriores. Veja as capabilities sinalizadas abaixo para achar a origem.",
+  },
+  "cockpit.sig.envDrop.title": { en: "Total spend down {pct}", pt: "Gasto total caiu {pct}" },
+  "cockpit.sig.envDrop.body": {
+    en: "{diff} less than the previous 30 days. Confirm it is a real optimization and not data that stopped arriving.",
+    pt: "{diff} a menos que nos 30 dias anteriores. Confirme que é otimização real e não dado que parou de chegar.",
+  },
+  "cockpit.sig.runRate.title": { en: "Spending is accelerating", pt: "O gasto está acelerando" },
+  "cockpit.sig.runRate.body": {
+    en: "At the pace of the last 7 days the month would cost {runRate}, above the {cost30} of the last 30 days.",
+    pt: "No ritmo dos últimos 7 dias o mês custaria {runRate}, acima dos {cost30} dos últimos 30 dias.",
+  },
+  "cockpit.sig.new.title": { en: "New charge: {cap}", pt: "Nova cobrança: {cap}" },
+  "cockpit.sig.new.body": {
+    en: "Started billing in the last 30 days ({cost}). Check who enabled it and whether it was planned.",
+    pt: "Começou a cobrar nos últimos 30 dias ({cost}). Verifique quem habilitou e se estava planejado.",
+  },
+  "cockpit.sig.growth.title": { en: "{cap} up {pct}", pt: "{cap} subiu {pct}" },
+  "cockpit.sig.growth.body": {
+    en: "{diff} more than in the previous 30 days. Open it to see on which days the increase happened.",
+    pt: "{diff} a mais que nos 30 dias anteriores. Abra para ver em quais dias o aumento aconteceu.",
+  },
+  "cockpit.sig.drop.title": { en: "{cap} down {pct}", pt: "{cap} caiu {pct}" },
+  "cockpit.sig.drop.body": { en: "Saving of {diff} vs the previous 30 days.", pt: "Economia de {diff} vs os 30 dias anteriores." },
+  "cockpit.sig.concentration.title": { en: "{cap} is {share}% of the bill", pt: "{cap} é {share}% da conta" },
+  "cockpit.sig.concentration.body": {
+    en: "Most of the spend sits in one capability — this is where an optimization has the largest effect.",
+    pt: "A maior parte do gasto está em uma capability — é onde uma otimização tem o maior efeito.",
+  },
+  "cockpit.sig.spike.title": { en: "Daily spike in {cap}", pt: "Pico diário em {cap}" },
+  "cockpit.sig.spike.body": {
+    en: "Yesterday cost {last}, {factor}× the usual day ({base}). Check for a new data source, a load test or a runaway query.",
+    pt: "Ontem custou {last}, {factor}× um dia normal ({base}). Verifique nova fonte de dados, teste de carga ou consulta descontrolada.",
+  },
+
+  "cockpit.flow.title": { en: "Follow the money", pt: "Siga o dinheiro" },
+  "cockpit.flow.subtitle": {
+    en: "From the total bill, through each area, into each capability. Band width = cost; faster flow = growing cost. Hover to isolate, click to open.",
+    pt: "Do total da conta, por área, até cada capability. Largura = custo; fluxo mais rápido = custo crescendo. Passe o mouse para isolar, clique para abrir.",
+  },
+  "cockpit.flow.total": { en: "Total", pt: "Total" },
+  "cockpit.flow.others": { en: "Others", pt: "Demais" },
+  "cockpit.flow.ofTotal": { en: "of total", pt: "do total" },
+  "cockpit.flow.vs30": { en: "vs previous 30d", pt: "vs 30d anteriores" },
+  "cockpit.flow.click": { en: "Click for details →", pt: "Clique para detalhes →" },
+
+  "cockpit.rank.title": { en: "Capabilities by cost", pt: "Capabilities por custo" },
+  "cockpit.rank.subtitle": {
+    en: "Search, filter by area, show only flagged items, sort by cost or growth. Click a row for the full breakdown.",
+    pt: "Pesquise, filtre por área, mostre só o que está sinalizado, ordene por custo ou crescimento. Clique na linha para o detalhamento.",
+  },
+  "cockpit.rank.filtered": { en: "{n} items · {total}", pt: "{n} itens · {total}" },
+  "cockpit.rank.search": { en: "Search capability…", pt: "Buscar capability…" },
+  "cockpit.rank.onlyAlerts": { en: "Only flagged", pt: "Só sinalizadas" },
+  "cockpit.rank.sort": { en: "Sort:", pt: "Ordenar:" },
+  "cockpit.rank.sort.cost": { en: "Cost", pt: "Custo" },
+  "cockpit.rank.sort.growth": { en: "Growth", pt: "Crescimento" },
+  "cockpit.rank.sort.name": { en: "Name", pt: "Nome" },
+  "cockpit.rank.col.cap": { en: "Capability", pt: "Capability" },
+  "cockpit.rank.col.trend": { en: "Daily trend", pt: "Tendência diária" },
+  "cockpit.rank.col.share": { en: "Share", pt: "Participação" },
+  "cockpit.rank.col.cost": { en: "Cost", pt: "Custo" },
+  "cockpit.rank.col.delta": { en: "vs 30d", pt: "vs 30d" },
+  "cockpit.rank.empty": { en: "Nothing matches these filters.", pt: "Nada corresponde a esses filtros." },
+  "cockpit.rank.official": { en: "official value", pt: "valor oficial" },
+
 } as const;
 
 export type StringKey = keyof typeof STRINGS;

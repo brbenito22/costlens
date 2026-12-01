@@ -36,6 +36,8 @@ import type { TimeRangeOption } from "../types";
 
 interface OverviewProps {
   timeRange: TimeRangeOption;
+  /** Rendered inside the Observability tab: only ingestion content. */
+  embedded?: boolean;
 }
 
 const consumptionIcon = <MeterbarIcon style={{ width: 16, height: 16 }} />;
@@ -50,7 +52,7 @@ function firstTotalLabel(data: Record<string, unknown>[] | null | undefined): st
   return String((data[0] as Record<string, unknown>)["total"] ?? "—");
 }
 
-export const Overview: React.FC<OverviewProps> = ({ timeRange }) => {
+export const Overview: React.FC<OverviewProps> = ({ timeRange, embedded }) => {
   const { t } = useLang();
   // Current week
   const logsQ   = useDql(useMemo(() => logsCountQuery(timeRange),      [timeRange]));
@@ -94,12 +96,12 @@ export const Overview: React.FC<OverviewProps> = ({ timeRange }) => {
   ];
 
   return (
-    <Flex flexDirection="column" gap={24} padding={24}>
+    <Flex flexDirection="column" gap={24} padding={embedded ? 0 : 24}>
 
-      <PageHeader
+      {!embedded && <PageHeader
         title="Environment Consumption Overview"
         subtitle={`Ingestion and signal volume over the last ${timeRange.hours}h, with week-over-week comparison and next-week projection.`}
-      />
+      />}
 
       {/* ══ Hourly Rate KPIs ════════════════════════════════════════════════════ */}
       <Flex flexDirection="column" gap={8}>
@@ -143,7 +145,7 @@ export const Overview: React.FC<OverviewProps> = ({ timeRange }) => {
       <Divider />
 
       {/* ══ Multi-Cloud Footprint (queries reused from Cloud + Infra — 0 new scan) ═ */}
-      <MultiCloudFootprint timeRange={timeRange} />
+      {!embedded && <MultiCloudFootprint timeRange={timeRange} />}
 
       <Divider />
 
@@ -155,15 +157,15 @@ export const Overview: React.FC<OverviewProps> = ({ timeRange }) => {
       {/* ══ Trend Charts ════════════════════════════════════════════════════════ */}
       <Heading level={3}>Ingestion Trend — Last 7 Days</Heading>
       <Grid gridTemplateColumns="repeat(auto-fit, minmax(420px, 1fr))" gap={16}>
-        <ConsumptionChart title="Log Records"     series={logsSeries}   unit="records"   isLoading={logsQ.isLoading}   error={logsQ.error}   color={chartColor(0)} />
+        <ConsumptionChart title="Log Ingest Volume" series={logsSeries}   unit="GiB"   isLoading={logsQ.isLoading}   error={logsQ.error}   color={chartColor(0)} />
         <ConsumptionChart title="Trace Spans"     series={spansSeries}  unit="spans"     isLoading={spansQ.isLoading}  error={spansQ.error}  color={chartColor(2)} />
-        <ConsumptionChart title="Events"          series={eventsSeries} unit="events"    isLoading={eventsQ.isLoading} error={eventsQ.error} color={chartColor(3)} />
+        <ConsumptionChart title="Event Ingest Volume" series={eventsSeries} unit="GiB"    isLoading={eventsQ.isLoading} error={eventsQ.error} color={chartColor(3)} />
         <ConsumptionChart title="Business Events" series={bizSeries}    unit="bizevents" isLoading={bizQ.isLoading}    error={bizQ.error}    color={chartColor(5)} />
       </Grid>
 
       <Divider />
       {/* Top capabilities by cost — the "where does the money actually go" view. */}
-      <CapabilityCostPanel limit={6} />
+      {!embedded && <CapabilityCostPanel limit={6} />}
     </Flex>
   );
 };

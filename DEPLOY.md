@@ -1,4 +1,4 @@
-# Deploy — Cost Center no ambiente do cliente
+# Deploy — CostLens no ambiente do cliente
 
 Passo a passo para publicar o app no tenant Dynatrace do cliente.
 

@@ -2,28 +2,32 @@ import React, { useMemo } from "react";
 import { Sheet } from "@dynatrace/strato-components-preview/overlays";
 import { DataTable } from "@dynatrace/strato-components-preview/tables";
 import { Button } from "@dynatrace/strato-components/buttons";
-import { Surface, Flex, Grid } from "@dynatrace/strato-components/layouts";
-import { Heading, Text } from "@dynatrace/strato-components/typography";
+import { Flex, Grid } from "@dynatrace/strato-components/layouts";
+import { Text } from "@dynatrace/strato-components/typography";
 import Colors from "@dynatrace/strato-design-tokens/colors";
-import { KpiCard } from "../components/KpiCard";
 import { ConsumptionChart } from "../components/ConsumptionChart";
+import { CollapsibleSection } from "../components/CollapsibleSection";
+import { Tile } from "../components/cockpit/CostHero";
+import { DeltaBadge, WeekdayBars } from "../components/cockpit/PeriodCompare";
+import { usePeriodComparison } from "../hooks/usePeriodComparison";
 import { useCurrency } from "../context/CurrencyContext";
 import { useLang } from "../context/LanguageContext";
 import { chartColor } from "../constants/palette";
 import { descriptionFor } from "../constants/capabilityInfo";
 import type { CapabilityCost, CostTrendPoint } from "../utils/costEngine";
 import type { TimeRangeOption } from "../types";
+import { fmtNum, fmtDelta } from "../utils/format";
 
 interface CapabilityDetailSheetProps {
-  /** Selected capability row (from the Billing breakdown). `null` closes the sheet. */
+  /** Selected capability row. `null` closes the sheet. */
   capability: CapabilityCost | null;
   /** Chronological cost/quantity points for this capability (current window). */
   series: CostTrendPoint[];
-  /** Cost of this capability over the LAST 30 days (Account-Management-style basis). */
+  /** Cost over the LAST 30 days (Account-Management-style basis). */
   cost30: number | null;
-  /** Cost of this capability over the PREVIOUS 30 days (60d→30d ago). */
+  /** Cost over the PREVIOUS 30 days (60d→30d ago). */
   prevCost30: number | null;
-  /** Palette index — keeps the sheet's charts the same color as the card. */
+  /** Palette index — keeps the sheet's charts the same color as the caller. */
   colorIndex: number;
   timeRange: TimeRangeOption;
   onDismiss: () => void;
@@ -36,13 +40,12 @@ interface BinRow {
   delta_fmt: string;
 }
 
-import { fmtNum, fmtDelta } from "../utils/format";
-
 /**
- * Per-capability drill-down: cost trend, billed-quantity trend and a
- * per-interval comparison table. Modeled on CloudServiceSheet, but fully
- * presentational — all data arrives via props from BillingOverview's two
- * dt.system.events queries, so opening the sheet triggers NO extra Grail scan.
+ * Per-capability drill-down, built to be read in seconds:
+ *   hero (cost + both deltas) → week vs last week bars → cost & quantity
+ *   trends → per-interval table on demand.
+ * Data comes from the caller plus the cached 30d daily trend, so opening the
+ * sheet adds no Grail scan.
  */
 export const CapabilityDetailSheet: React.FC<CapabilityDetailSheetProps> = ({
   capability,
@@ -53,28 +56,24 @@ export const CapabilityDetailSheet: React.FC<CapabilityDetailSheetProps> = ({
   timeRange,
   onDismiss,
 }) => {
-  const { money } = useCurrency();
+  const { money, currency } = useCurrency();
   const { t, lang } = useLang();
+  const week = usePeriodComparison("week");
 
-  // 30d-vs-previous-30d basis (Account Management style). "new" floor: deltas
-  // against a period with < R$1 are noise, not growth.
-  const delta = useMemo(() => {
+  const delta30 = useMemo(() => {
     const c = cost30 ?? 0;
     const p = prevCost30 ?? 0;
     if (p <= 1) return { pct: null as number | null, isNew: c > 1 };
     return { pct: ((c - p) / p) * 100, isNew: false };
   }, [cost30, prevCost30]);
 
-  const costSeries = useMemo(
-    () => series.map((p) => ({ timestamp: p.timestamp, value: p.cost })),
-    [series],
-  );
-  const qtySeries = useMemo(
-    () => series.map((p) => ({ timestamp: p.timestamp, value: p.quantity })),
-    [series],
-  );
+  const weekRow = capability ? week.rows.find((r) => r.capability === capability.capability) : undefined;
+  const weekDays = capability ? week.daysByCapability.get(capability.capability) ?? [] : [];
 
-  // Per-interval table with bin-over-bin delta — the "compare days/hours" ask.
+  const costSeries = useMemo(() => series.map((p) => ({ timestamp: p.timestamp, value: p.cost })), [series]);
+  const qtySeries = useMemo(() => series.map((p) => ({ timestamp: p.timestamp, value: p.quantity })), [series]);
+  const currencySymbol = useMemo(() => money(0).replace(/[\d.,\s]/g, "") || currency, [money, currency]);
+
   const binRows: BinRow[] = useMemo(() => {
     const rows: BinRow[] = [];
     for (let i = 0; i < series.length; i++) {
@@ -88,15 +87,15 @@ export const CapabilityDetailSheet: React.FC<CapabilityDetailSheetProps> = ({
         delta_fmt: fmtDelta(pct),
       });
     }
-    return rows.reverse(); // newest first
+    return rows.reverse();
   }, [series, money, capability?.unitLabel]);
 
   const binColumns = useMemo(
     () => [
-      { header: t("capsheet.colInterval"), accessor: "interval"  },
-      { header: t("capsheet.colCost"),     accessor: "cost_fmt"  },
-      { header: t("capsheet.colQty"),      accessor: "qty_fmt"   },
-      { header: t("capsheet.colDelta"),    accessor: "delta_fmt" },
+      { header: t("capsheet.colInterval"), accessor: "interval" },
+      { header: t("capsheet.colCost"), accessor: "cost_fmt" },
+      { header: t("capsheet.colQty"), accessor: "qty_fmt" },
+      { header: t("capsheet.colDelta"), accessor: "delta_fmt" },
     ],
     [t],
   );
@@ -113,73 +112,79 @@ export const CapabilityDetailSheet: React.FC<CapabilityDetailSheetProps> = ({
       actions={<Button variant="default" onClick={onDismiss}>{t("capsheet.close")}</Button>}
     >
       {isOpen && capability && (
-        <Flex flexDirection="column" gap={16} padding={16}>
+        <Flex flexDirection="column" gap={20} padding={16} style={{ maxWidth: 1280, margin: "0 auto", width: "100%" }}>
+          {/* Hero */}
+          <div
+            className="cc-fade-in"
+            style={{
+              position: "relative",
+              overflow: "hidden",
+              borderRadius: 20,
+              padding: "20px 24px",
+              border: `1px solid ${Colors.Border.Neutral.Default}`,
+              background: `linear-gradient(120deg, ${color}33 0%, transparent 55%), ${Colors.Background.Surface.Default}`,
+            }}
+          >
+            <Flex justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={16}>
+              <Flex flexDirection="column" gap={6} style={{ maxWidth: 640 }}>
+                <Text textStyle="small-emphasized" style={{ color: Colors.Text.Neutral.Subdued, textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                  Cost · {windowLabel}
+                </Text>
+                <span style={{ fontSize: 40, fontWeight: 800, lineHeight: 1 }}>{money(capability.cost)}</span>
+                <Text textStyle="small" style={{ color: Colors.Text.Neutral.Default, lineHeight: 1.5 }}>
+                  {descriptionFor(capability.capability, lang)}
+                </Text>
+              </Flex>
+              <Flex gap={12} flexWrap="wrap">
+                <Flex flexDirection="column" gap={4} alignItems="flex-start">
+                  <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>This week vs last week</Text>
+                  {weekRow ? <DeltaBadge pct={weekRow.pct} isNew={weekRow.isNew} diff={weekRow.diff} big /> : <DeltaBadge pct={null} big />}
+                  {weekRow && (
+                    <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>
+                      {money(weekRow.current)} vs {money(weekRow.previous)}
+                    </Text>
+                  )}
+                </Flex>
+                <Flex flexDirection="column" gap={4} alignItems="flex-start">
+                  <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>Last 30d vs previous 30d</Text>
+                  <DeltaBadge pct={delta30.pct} isNew={delta30.isNew} diff={(cost30 ?? 0) - (prevCost30 ?? 0)} big />
+                  {cost30 !== null && (
+                    <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>
+                      {money(cost30)} vs {money(prevCost30 ?? 0)}
+                    </Text>
+                  )}
+                </Flex>
+              </Flex>
+            </Flex>
+          </div>
 
-          {/* Plain-language origin of this cost — first thing the reader sees. */}
-          <Surface elevation="flat" color="primary" style={{ padding: "12px 14px" }}>
-            <Text textStyle="small" style={{ color: Colors.Text.Neutral.Default, lineHeight: 1.5 }}>
-              {descriptionFor(capability.capability, lang)}
-            </Text>
-          </Surface>
-
-          {/* KPI strip: window cost, last 30d, 30d delta, quantity, price */}
-          <Grid gridTemplateColumns="repeat(auto-fit, minmax(170px, 1fr))" gap={12}>
-            <KpiCard
-              label={t("capsheet.costWindow")}
-              value={money(capability.cost)}
-              subLabel={windowLabel}
-            />
-            <KpiCard
-              label={t("billing.last30")}
-              value={cost30 !== null ? money(cost30) : "—"}
-              subLabel={t("billing.delta30")}
-            />
-            <KpiCard
-              label={t("billing.delta30")}
-              value={delta.isNew ? t("delta.new") : fmtDelta(delta.pct)}
-              subLabel={prevCost30 !== null ? t("billing.trend.deltaSub", { prev: money(prevCost30) }) : t("billing.trend.noPrev")}
-              colorVariant={delta.isNew || (delta.pct !== null && delta.pct > 0.5) ? "warning" : "positive"}
-            />
-            <KpiCard
-              label={t("capsheet.quantity")}
-              value={fmtNum(capability.quantity, 2)}
-              subLabel={capability.unitLabel}
-            />
-            <KpiCard
-              label={t("capsheet.price")}
-              value={money(capability.pricePerUnit)}
-              subLabel={`/ ${capability.unitLabel.replace(/s$/, "")}`}
-            />
+          {/* Compact facts */}
+          <Grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap={12}>
+            <Tile label={t("billing.last30")} accent={color} value={cost30 !== null ? money(cost30) : "—"} sub="trailing 30 days" />
+            <Tile label={t("capsheet.quantity")} accent={color} value={fmtNum(capability.quantity, 2)} sub={capability.unitLabel} />
+            <Tile label={t("capsheet.price")} accent={color} value={money(capability.pricePerUnit, capability.pricePerUnit < 0.01 ? 6 : 4)} sub={`per ${capability.unitLabel.replace(/s$/, "")}`} />
           </Grid>
 
-          {/* Cost + quantity trends — ingest may fall while cost stays flat;
-              showing both lines side by side is what makes that visible. */}
-          <ConsumptionChart
-            title={t("capsheet.costOverTime")}
-            series={costSeries}
-            unit={money(0).replace(/[\d.,\s]/g, "") || "cost"}
-            color={color}
-            height={180}
-          />
-          <ConsumptionChart
-            title={t("capsheet.qtyOverTime")}
-            series={qtySeries}
-            unit={capability.unitLabel}
-            color={color}
-            height={180}
-          />
+          {/* Week vs last week */}
+          {weekDays.length > 0 && (
+            <div style={{ borderRadius: 16, border: `1px solid ${Colors.Border.Neutral.Default}`, background: Colors.Background.Surface.Default, padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
+              <Text textStyle="base-emphasized">Day by day — this week vs last week</Text>
+              <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>Each day next to the same weekday of the previous week. Red = higher than last week, green = lower.</Text>
+              <WeekdayBars days={weekDays} color={color} height={170} />
+            </div>
+          )}
 
-          {/* Per-interval comparison table (newest first) */}
-          <Flex flexDirection="column" gap={8}>
-            <Heading level={5} style={{ margin: 0 }}>{t("capsheet.binTable")}</Heading>
+          {/* Trends */}
+          <Grid gridTemplateColumns="repeat(auto-fit, minmax(300px, 1fr))" gap={16}>
+            <ConsumptionChart title={t("capsheet.costOverTime")} series={costSeries} unit={currencySymbol} color={color} height={190} />
+            <ConsumptionChart title={t("capsheet.qtyOverTime")} series={qtySeries} unit={capability.unitLabel} color={color} height={190} />
+          </Grid>
+
+          <CollapsibleSection title={t("capsheet.binTable")} summary="Every interval with cost, quantity and change vs the previous interval">
             <DataTable data={binRows} columns={binColumns} sortable resizable />
-          </Flex>
+          </CollapsibleSection>
 
-          <Surface elevation="flat" color="primary" style={{ padding: "12px 14px" }}>
-            <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>
-              {t("capsheet.note")}
-            </Text>
-          </Surface>
+          <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>{t("capsheet.note")}</Text>
         </Flex>
       )}
     </Sheet>

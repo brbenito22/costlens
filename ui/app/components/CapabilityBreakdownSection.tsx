@@ -23,6 +23,8 @@ interface CapabilityBreakdownSectionProps {
   prev30ByCap: Map<string, number>;
   /** Open the per-capability drill-down sheet. */
   onSelect: (capability: string) => void;
+  /** Initial view (default: cards). */
+  defaultView?: "cards" | "table";
 }
 
 function ProgressBar({ pct, color }: { pct: number; color: string }) {
@@ -124,12 +126,12 @@ const CapabilityCard: React.FC<{
  * complexity hotspot in the app (CC 37 render callback).
  */
 export const CapabilityBreakdownSection: React.FC<CapabilityBreakdownSectionProps> = ({
-  breakdown, loading, periodCost, last30ByCap, prev30ByCap, onSelect,
+  breakdown, loading, periodCost, last30ByCap, prev30ByCap, onSelect, defaultView,
 }) => {
   const rateCard = useRateCard();
   const { money, unitPrice } = useCurrency();
   const { t, lang } = useLang();
-  const [capView, setCapView] = useState<"cards" | "table">("cards");
+  const [capView, setCapView] = useState<"cards" | "table">(defaultView ?? "cards");
 
   const officialFor = (cap: string) => rateCard.officialByCap.get(normalizeCapabilityName(cap));
   const hasOfficialCaps = rateCard.officialByCap.size > 0;

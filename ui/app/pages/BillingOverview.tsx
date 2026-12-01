@@ -1,4 +1,9 @@
+import { rateSourceLabel } from "../constants/rateCard";
 import React, { useMemo, useState } from "react";
+import { ErrorBoundary } from "../components/ErrorBoundary";
+import { PeriodCompare } from "../components/cockpit/PeriodCompare";
+import { StatusChip } from "../components/StatusChip";
+import { CollapsibleSection } from "../components/CollapsibleSection";
 import { Flex, Divider } from "@dynatrace/strato-components/layouts";
 import { Heading, Text } from "@dynatrace/strato-components/typography";
 import { Button } from "@dynatrace/strato-components/buttons";
@@ -82,6 +87,56 @@ function sheetCosts(
     prevCost30: (o?.prev30 ?? prev30ByCap.get(selected.capability)) ?? null,
   };
 }
+
+/** Header row: one short subtitle, rate-card status chip, notices and the (collapsed) setup guide. */
+const BillingHeader: React.FC<{
+  rateCard: ReturnType<typeof useRateCard>;
+  billingPeriod: ReturnType<typeof useBillingPeriod>;
+  timeRange: TimeRangeOption;
+}> = ({ rateCard, billingPeriod, timeRange }) => {
+  const { t } = useLang();
+  return (
+    <>
+        {/* ── Header: one short line + status chips (details stay in the info pills) ── */}
+        <PageHeader
+          title="Billing & Cost Analysis"
+          subtitle={`Billing window: ${billingPeriod.aligned ? `since ${billingPeriod.periodFrom ?? ""}` : "last 30 days"} · ${fmtHours(timeRange.hours)} · priced with the ${rateSourceLabel(rateCard.source).toLowerCase()} (${rateCard.officialCost?.currency || rateCard.currency}).`}
+          actions={
+            <Flex gap={8} alignItems="center" flexWrap="wrap">
+              <StatusChip tone={rateCard.source === "account" ? "success" : "warning"} title={t("billing.subtitle", {
+                window: fmtHours(timeRange.hours),
+                source: rateSourceLabel(rateCard.source),
+                currency: rateCard.officialCost?.currency || rateCard.currency,
+              })}>
+                ● {rateSourceLabel(rateCard.source)}
+              </StatusChip>
+              <Button as="a" href={rateCardSettingsUrl()} target="_blank" variant="emphasized">
+                <Button.Prefix><SettingIcon /></Button.Prefix>
+                Configure rate card
+              </Button>
+            </Flex>
+          }
+        />
+  
+        {(rateCard.error || (!rateCard.officialCost && rateCard.officialCostDiag && rateCard.source === "account")) && (
+          <StatusChip tone="warning">
+            {rateCard.error ? `Rate card notice: ${rateCard.error} — using default prices. ` : ""}
+            {!rateCard.officialCost && rateCard.officialCostDiag ? `Official cost diagnostic: ${rateCard.officialCostDiag}.` : ""}
+          </StatusChip>
+        )}
+  
+        {/* Setup guide only matters while default prices are in use — collapsed by default. */}
+        {rateCard.source !== "account" && !rateCard.isLoading && (
+          <CollapsibleSection
+            title="Use your contract prices (account rate card)"
+            summary="Currently priced with Dynatrace default list prices — 3 steps, one permission (account-uac-read)"
+          >
+            <RateCardSetupBanner />
+          </CollapsibleSection>
+        )}
+    </>
+  );
+};
 
 export const BillingOverview: React.FC<BillingOverviewProps> = () => {
   const { money } = useCurrency();
@@ -200,35 +255,9 @@ export const BillingOverview: React.FC<BillingOverviewProps> = () => {
   const sheet = sheetCosts(selectedRow, officialFor, last30ByCap, prev30ByCap);
 
   return (
-    <Flex flexDirection="column" gap={24} padding={24}>
+    <Flex flexDirection="column" gap={24} padding={24} style={{ maxWidth: 1480 }}>
 
-      {/* ── Header ──────────────────────────────────────────────────────────── */}
-      <PageHeader
-        title="Billing & Cost Analysis"
-        subtitle={
-          <>
-            {t("billing.subtitle", {
-              window: fmtHours(timeRange.hours),
-              source: rateCard.source === "account" ? t("billing.source.account") : t("billing.source.default"),
-              currency: rateCard.officialCost?.currency || rateCard.currency,
-            })}
-            {" "}
-            {billingPeriod.aligned
-              ? t("billing.periodAligned", { from: billingPeriod.periodFrom ?? "" })
-              : t("billing.periodFallback")}
-            {rateCard.error ? ` Rate card notice: ${rateCard.error} — using default prices.` : ""}
-            {!rateCard.officialCost && rateCard.officialCostDiag ? ` Official cost diagnostic: ${rateCard.officialCostDiag}.` : ""}
-          </>
-        }
-        actions={
-          <Button as="a" href={rateCardSettingsUrl()} target="_blank" variant="emphasized">
-            <Button.Prefix><SettingIcon /></Button.Prefix>
-            Configure rate card
-          </Button>
-        }
-      />
-
-      <RateCardSetupBanner />
+      <BillingHeader rateCard={rateCard} billingPeriod={billingPeriod} timeRange={timeRange} />
 
       {/* ── Cost summary ─────────────────────────────────────────────────────── */}
       <BillingCostSummary
@@ -251,9 +280,8 @@ export const BillingOverview: React.FC<BillingOverviewProps> = () => {
       {/* ── Budget summary (annual commitment) — mirrors Account Management ─── */}
       <BudgetPanel trendTotal={trend.total} annualProjection={annualCost} />
 
-      <Divider />
-
       {/* ── Cost over time + previous-period comparison ──────────────────────── */}
+      <ErrorBoundary label="Cost over time">
       <BillingTrendSection
         series={totalCostSeries}
         isLoading={trendLoading}
@@ -264,23 +292,28 @@ export const BillingOverview: React.FC<BillingOverviewProps> = () => {
         windowHours={timeRange.hours}
         binInterval={timeRange.binInterval}
       />
+      </ErrorBoundary>
 
-      <Divider />
+      {/* ── Up or down? week-over-week / 30d-over-30d per capability ─────────── */}
+      <ErrorBoundary label="Period comparison"><PeriodCompare onOpenCapability={setSelectedCap} /></ErrorBoundary>
 
-      {/* ── Cost per capability (cards ⇄ table + CSV) ────────────────────────── */}
-      <CapabilityBreakdownSection
-        breakdown={breakdown}
-        loading={loading}
-        periodCost={periodCost}
-        last30ByCap={last30ByCap}
-        prev30ByCap={prev30ByCap}
-        onSelect={setSelectedCap}
-      />
+      {/* ── Price × quantity detail (table + CSV) — on demand ───────────────── */}
+      <CollapsibleSection title="Price & quantity per capability" summary="Billed quantity, unit price and cost per capability — table view with CSV export">
+        <CapabilityBreakdownSection
+          breakdown={breakdown}
+          loading={loading}
+          periodCost={periodCost}
+          last30ByCap={last30ByCap}
+          prev30ByCap={prev30ByCap}
+          onSelect={setSelectedCap}
+          defaultView="table"
+        />
+      </CollapsibleSection>
 
-      <Divider />
-
-      {/* ── Footer: safeguard note + app self-cost estimate ───────────────────── */}
-      <SelfCostFooter />
+      {/* ── Footer: safeguard note + app self-cost estimate (on demand) ───────── */}
+      <CollapsibleSection title="What this app costs to run" summary="Query consumption of CostLens itself and the safeguards that keep it near zero">
+        <SelfCostFooter />
+      </CollapsibleSection>
 
       {/* ── Per-capability drill-down (Cloud-tab pattern) ─────────────────────
           Purely presentational — reuses the trend + prev-window data already

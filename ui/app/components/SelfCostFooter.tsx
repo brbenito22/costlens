@@ -93,7 +93,7 @@ export const SelfCostFooter: React.FC = () => {
         <Text
           textStyle="small"
           style={{
-            color: rateCard.source === "account" ? Colors.Text.Success.Default : Colors.Text.Warning.Default,
+            color: rateCard.source === "default" ? Colors.Text.Warning.Default : Colors.Text.Success.Default,
             fontSize: 11,
             fontWeight: 600,
             lineHeight: 1.45,

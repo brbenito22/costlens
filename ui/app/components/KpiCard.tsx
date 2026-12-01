@@ -1,5 +1,5 @@
 import React from "react";
-import { Surface, Flex } from "@dynatrace/strato-components/layouts";
+import { Flex } from "@dynatrace/strato-components/layouts";
 import { Heading, Text } from "@dynatrace/strato-components/typography";
 import { InformationOverlay } from "@dynatrace/strato-components-preview/overlays";
 import Colors from "@dynatrace/strato-design-tokens/colors";
@@ -37,14 +37,17 @@ export const KpiCard: React.FC<KpiCardProps> = ({
   info,
 }) => {
   return (
-    <Surface
-      elevation="raised"
+    <div
+      className="cc-fade-in"
       style={{
         position: "relative",
         minWidth: "190px",
         flex: "1 1 190px",
         padding: `${Spacings.Size16} ${Spacings.Size20}`,
         overflow: "hidden",
+        borderRadius: 16,
+        background: Colors.Background.Surface.Default,
+        border: `1px solid ${Colors.Border.Neutral.Default}`,
       }}
     >
       {/* Accent bar */}
@@ -97,6 +100,6 @@ export const KpiCard: React.FC<KpiCardProps> = ({
           </Text>
         )}
       </Flex>
-    </Surface>
+    </div>
   );
 };

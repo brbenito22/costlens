@@ -75,10 +75,11 @@ export const RepeatedQueryPanel: React.FC<RepeatedQueryPanelProps> = ({
       color="warning"
       style={{
         padding: "18px 22px",
+        borderRadius: 16,
         display: "flex",
         flexDirection: "column",
         gap: 12,
-        background: Colors.Background.Field.Warning.Default,
+        background: Colors.Background.Container.Warning.Default,
         border: `1px solid ${Colors.Border.Warning.Default}`,
       }}
     >

@@ -1,23 +1,24 @@
-# Cost Center
+# CostLens
 
-A Dynatrace **AppEngine** app that gives an executive, end-to-end view of an environment's
-**consumption and cost** — priced with the account's real **contract rate card**, cross-checked
-against Dynatrace's own **official billing**, and broken down to a granularity the billing API
-does not expose (per capability, host, namespace, workload and offender).
+**See where your Dynatrace spend goes.** CostLens is a Dynatrace **AppEngine** app that turns the
+platform's own metering into a cost cockpit: how much you spend, what changed, and exactly which
+capabilities the money flows into — priced with your **contract rate card** and aligned with
+**Account Management**.
 
-Built with React + the Dynatrace **Strato** design system. Bilingual (EN / PT-BR) explanations.
+Built with React + the Dynatrace **Strato** design system. English UI.
+
+![Cost Cockpit](docs/screenshots/cockpit.jpg)
 
 ---
 
 ## What it does
 
-- Reconstructs cost from Dynatrace's own metering (`BILLING_USAGE_EVENT`) × the account rate card.
-- Reads the **authoritative Dynatrace Official Cost per capability** (Platform Subscription API) and **calibrates every estimate in the app against it**, so all tabs speak the same numbers as Account Management.
-- Stable **monthly / annual run-rate projections** (fixed 30-day basis — they don't drift when you change the viewing window) and **budget vs. annual commitment**.
-- Per-capability cost, **biggest ingestion offenders**, per-host / per-node / per-namespace / per-workload attribution.
-- **Cost allocation** by cost center and product (`dt.cost.*` tags), with coverage detection.
-- **Query cost attribution** — which dashboard, user and app is burning the Grail query budget, plus detection of queries re-run mechanically.
-- Native Dynatrace **timeframe picker**, automatic currency from the contract (e.g. BRL), and an **EN / PT-BR** toggle for the explanatory text.
+- **One number, one window.** Every tab uses the Account Management billing period (or the last 30 days when the account rate card is not configured). There is no timeframe picker, so values never drift from the official Cost & Usage view.
+- **Follow the money.** An animated flow (Sankey) from the total bill → business area → capability. Band width = cost; flow speed = growth.
+- **Automatic signals.** Growth vs the previous 30 days, new charges, daily spikes, concentration and spend acceleration — each one clickable down to the capability.
+- **Up or down, at a glance.** Week-over-week (complete days) and 30-days-over-30-days comparison per capability, with day-by-day bars.
+- **Official numbers when available.** Reads the per-capability **Dynatrace Official Cost** from the Platform Subscription API and calibrates estimates against it.
+- **Cheap to run.** Cost views read `dt.system.events` billing usage events (~0 GB scanned) and share one cached result across tabs; heavy raw scans only run when you open the section that needs them.
 
 ---
 
@@ -25,60 +26,71 @@ Built with React + the Dynatrace **Strato** design system. Bilingual (EN / PT-BR
 
 | Tab | What you see |
 |-----|--------------|
-| **Overview** | Ingestion rates (logs, spans, events, bizevents / hour), monitored hosts & services, week-over-week trend |
-| **Infrastructure & K8s** | Hosts by mode (Full-Stack / Infrastructure), per-host license cost, Kubernetes (clusters/nodes/pods/workloads/namespaces) with **per-node**, **per-namespace** and **top-workload** cost |
-| **Observability** | Logs, traces, events, bizevents — volumes, rates and billing cost, with biggest ingestion offenders |
-| **Applications** | RUM (sessions), Synthetic (actions), AppEngine (invocations), tracing cost |
-| **Cloud** | Direct cloud integration (CloudWatch / Azure Monitor / GCP) footprint and **cloud-service metric (DDU) cost** — host cost stays in Infrastructure to avoid double counting |
-| **Billing** | End-to-end cost per capability × rate card, Estimated Cost KPIs, **Dynatrace Official Cost**, budget vs. commitment, run-rate projections, CSV export |
-| **Cost Allocation** | Cost per **cost center** and per **product**, read from the `dt.cost.*` tags on billing events, with allocation-coverage detection |
-| **Query Cost** | Grail query spend by **dashboard**, **user** and **app**, plus **recoverable waste** from byte-identical queries re-run mechanically |
-
-> **Fixed window:** Billing, Cost Allocation and Query Cost hide the timeframe picker — they are pinned to the Account Management billing period so their figures can never drift from the official Cost & Usage view.
+| **Cost Cockpit** | Total spend, trend vs previous 30d, monthly forecast + 7-day run-rate, biggest cost driver, signals, the money-flow diagram and a searchable capability ranking |
+| **Infra & Cloud** | Area spend and capabilities (Full-Stack, Infrastructure, Kubernetes, Metrics…), then on demand: hosts, Kubernetes and cloud providers (AWS / Azure / GCP) |
+| **Observability & Apps** | Two areas in one tab — *Observability data* (logs, traces, events, bizevents) and *Digital experience & platform* (RUM, Synthetic, AppEngine, automations) — selected by their spend cards |
+| **Billing** | Estimated cost, projections, budget vs commitment, cost over time, **what went up / what went down** (week or 30d), price × quantity table with CSV |
+| **Cost Allocation** | Coverage, allocated vs unassigned, and cost per **cost center** / **product** from the `dt.cost.*` tags |
+| **Query Cost** | Grail query spend by dashboard, user and app, query-size signals and recoverable waste from repeated queries |
 
 ---
 
 ## App tour
 
-> Screenshots live in [`docs/screenshots/`](docs/screenshots). EN/PT-BR toggle and the native timeframe picker are in the top bar of every tab.
+### Cost Cockpit — *how much, what changed, where it goes*
+![Cost Cockpit](docs/screenshots/cockpit.jpg)
+Five consolidated numbers and the signal counter. Click the counter to jump to the findings.
 
-### Overview — *where consumption is heading*
-![Overview](docs/screenshots/overview.png)
-At-a-glance ingestion rates (log records, trace spans, events, business events per hour), monitored hosts and services, plus a **week-over-week comparison** with a next-week projection. Purpose: spot consumption trends and growth direction before they hit the bill.
+![Follow the money](docs/screenshots/cockpit-flow.jpg)
+Total → area → capability. Hover to isolate a path, click to open the capability. Capabilities under 1% are grouped per area so the diagram stays readable.
 
-### Infrastructure & K8s — *where host & Kubernetes spend goes*
-![Infrastructure & K8s](docs/screenshots/infrastructure-k8s.png)
-Hosts by monitoring mode (Full-Stack / Infrastructure), a **per-host inventory** with license consumption (GiB-hours) and estimated cost, and the full Kubernetes breakdown — clusters, nodes, pods, workloads, namespaces — with **per-node, per-namespace and top-workload cost**. Purpose: attribute infrastructure license spend down to the host, node and namespace.
+### Infra & Cloud
+![Infra & Cloud](docs/screenshots/infra-cloud.jpg)
+The cockpit pattern scoped to hosts, Kubernetes and cloud. Inventories open on demand — their queries only run when the section is expanded.
 
-### Observability — *what drives ingest cost*
-![Observability](docs/screenshots/observability.png)
-Logs, traces and events: volumes, per-hour rates and billing cost, each with the **biggest ingestion contributors** (top log sources, span operations). Purpose: pinpoint the sources inflating ingest so they can be tuned.
+![Cloud providers](docs/screenshots/cloud-providers.jpg)
+AWS, Azure and GCP services as tiles (monitored ones highlighted with the provider color). Clicking a service opens its detail: entity count and cost, top hosts by cost as bars (host-backed services such as EC2 / Azure VM / GCE) or the entity list (managed services), search, and the full table on demand.
 
-### Applications — *digital-experience monitoring cost*
-![Applications](docs/screenshots/applications.png)
-RUM (sessions), Synthetic (browser-monitor actions) and AppEngine (function invocations): billing activity rate and **estimated cost per capability**. Purpose: see what front-end and synthetic monitoring costs.
+### Observability & Apps
+![Observability & Apps](docs/screenshots/observability-apps.jpg)
+Two areas, one tab. The area cards show spend, trend and a sparkline and act as the switch.
 
-### Billing — *the consolidated source of truth*
-![Billing & Cost Analysis](docs/screenshots/billing.png)
-End-to-end **cost by capability** (consumption × rate card), Estimated Cost KPIs, run-rate projections, and the authoritative **Dynatrace Official Cost** (when the account rate card is configured). Purpose: the executive cost view, validated against Dynatrace's own billing.
+### Billing — *did it go up or down?*
+![Billing](docs/screenshots/billing.jpg)
+![What went up, what went down](docs/screenshots/billing-compare.jpg)
+This week vs last week (complete days only) or last 30 days vs the previous 30: total with change badge, day-by-day bars, and one row per capability — ○ before → ● now, red when it grew, green when it fell.
 
-### Cost Allocation — *who pays for what*
-> Screenshot pending.
+### Capability detail
+![Capability detail](docs/screenshots/capability-detail.jpg)
+Cost with both comparisons (week and 30d), quantity and unit price, day-by-day bars, animated cost and quantity trends, and the per-interval table on demand.
 
-Cost broken down by **cost center** (who pays) and by **product** (what consumes), read from the `dt.cost.costcenter` / `dt.cost.product` attributes that Dynatrace attaches to billing usage events. Each team tile lists its cost per capability. The tab detects whether allocation is configured at all and, when it isn't, explains the two setup steps instead of showing an empty chart. Purpose: charge platform spend back to the teams that generate it.
+### Cost Allocation and Query Cost
+![Cost Allocation](docs/screenshots/cost-allocation.jpg)
+![Query Cost](docs/screenshots/query-cost.jpg)
 
-> Cost Allocation is **not retroactive** — it applies from the moment tagging is configured forward.
+---
 
-### Query Cost — *who is burning the query budget*
-> Screenshot pending.
+## How the account rate card is captured
 
-Account Management reports Grail query spend as a single lump per capability. The billing usage events carry `user.email`, `client.application_context` and `client.source`, so this tab attributes that spend by **dashboard** (the id deep-links straight to the dashboard), **user** and **app**.
+Prices come from your **account rate card** in Account Management. The app needs only one OAuth
+client with **one permission**:
 
-It also flags **recoverable waste**: queries that repeat with a byte-identical scan. A person writing DQL never reproduces a byte count to the digit — that pattern is an auto-refreshing dashboard tile or an automation loop re-running one costly query. Only the repeats beyond the first are counted, since that spend bought no new data. Purpose: find the handful of tiles responsible for most of the query bill.
+| What | Value |
+|------|-------|
+| Permission | **Account UAC read** — `account-uac-read` (only this one) |
+| Values to paste | Account ID (UUID), Client ID (`dt0s02.…`), Client Secret |
 
-### Settings — Rate Card — *load real contract prices*
-![Settings — Rate Card](docs/screenshots/settings-rate-card.png)
-Choose **Account Rate Card** (real contract prices via an OAuth client) or the **Default** list-price card. Purpose: price all consumption with the customer's actual contract so the figures match the invoice.
+1. **myaccount.dynatrace.com** → Identity & access management → OAuth clients → *Create client* → select only `account-uac-read`.
+2. Copy the **Client ID**, the **Client Secret** (shown once) and the **Account ID** (the UUID in the myaccount URL).
+3. In CostLens → **Billing → Configure rate card** → *Account Rate Card* → paste the three values. Leave the other fields as they are.
+4. If prices don't change, allow outbound calls to `sso.dynatrace.com` and `api.dynatrace.com` in **Settings → General → External requests**.
+
+An AppEngine function exchanges the client credentials for a token, reads the rate card and the
+per-capability official cost from the Account Management / Subscription APIs, and returns only
+prices and totals to the UI. The secret stays in the app settings (stored encrypted) and never
+reaches the browser. Without the account rate card the app uses Dynatrace public list prices (USD).
+
+![Settings — Rate Card](docs/screenshots/settings-rate-card.jpg)
 
 ---
 
@@ -86,7 +98,7 @@ Choose **Account Rate Card** (real contract prices via an OAuth client) or the *
 
 ```
         ┌───────────────────────────────────────────────┐
-        │              Cost Center — UI                  │
+        │              CostLens — UI                     │
         │           React + Strato · 8 tabs              │
         └───────────────┬───────────────────┬───────────┘
                         │                   │
@@ -218,7 +230,7 @@ service, populating once an integration is connected.
 
 ### Keeping the app itself cheap
 
-Cost Center bills like any other Grail consumer, so its own scan is treated as a feature:
+CostLens bills like any other Grail consumer, so its own scan is treated as a feature:
 
 - Almost everything reads **`dt.system.events` (~0 GB)** — log/span/event counts come from
   `BILLING_USAGE_EVENT` fields, not from `fetch logs` / `fetch spans`.
@@ -237,7 +249,7 @@ Cost Center bills like any other Grail consumer, so its own scan is treated as a
 ## Project structure
 
 ```
-consumption-dashboard/
+costlens/
 ├── app.config.json            ← App manifest (committed: scopes, icon, plugins; set environmentUrl)
 ├── main.tsx                   ← AppEngine entry point
 ├── api/
@@ -245,7 +257,7 @@ consumption-dashboard/
 ├── settings/
 │   └── schemas/               ← rate-card-settings schema (OAuth config UI)
 └── ui/app/
-    ├── App.tsx                ← Layout, sidebar nav, global timeframe + language toggle
+    ├── App.tsx                ← Layout, sidebar nav, one billing window for every tab, error boundaries
     ├── queries.ts             ← All DQL queries (one function per metric)
     ├── types.ts               ← TimeRangeOption / TIME_RANGE_OPTIONS / binForHours
     ├── context/
@@ -258,15 +270,23 @@ consumption-dashboard/
     │   ├── useCostCalibration.ts  ← official ÷ estimate factor, applied app-wide
     │   ├── useCostAllocation.ts   ← cost center / product tiles + coverage
     │   ├── useQueryCost.ts        ← query spend by dashboard / user / app + waste
+    │   ├── useCostModel.ts        ← shared cost model (4 cached dt.system.events queries)
+    │   ├── usePeriodComparison.ts ← week-over-week / 30d-over-30d per capability
     │   └── useCapabilityCosts.ts
     ├── utils/
     │   ├── costEngine.ts      ← quantity × price per unit
+    │   ├── costSignals.ts     ← area grouping + automatic signals (growth, new, spike…)
     │   └── settingsLink.ts    ← rate-card settings + dashboard deep links
     ├── constants/rateCard.ts  ← default rate card, units, name normalization
-    ├── i18n/                  ← strings.ts (EN/PT) + kpiInfo helper
-    ├── components/            ← KpiCard, TimeframeSelector, LanguageToggle, TopContributors…
-    └── pages/                 ← Overview, Infrastructure, Observability, Applications,
-                                 Cloud, BillingOverview, CostAllocation, QueryCost
+    ├── i18n/                  ← UI strings (English) + kpiInfo helper
+    ├── components/
+    │   ├── cockpit/           ← CostHero, CostFlow (Sankey), SignalsPanel, CapabilityRanking,
+    │   │                        PeriodCompare, DomainCostSummary, Sparkline
+    │   ├── ConsumptionChart.tsx   ← animated area chart (avg, peak, trend, tooltip)
+    │   └── CollapsibleSection, ErrorBoundary, GlobalStyles, KpiCard…
+    └── pages/                 ← CostCockpit, Infrastructure (+ Cloud), ObservabilityApps
+                                 (Observability + Applications), BillingOverview,
+                                 CostAllocation, QueryCost, detail sheets
 ```
 
 ---
@@ -293,14 +313,9 @@ npm run deploy   # deploy to the environmentUrl
 npm run uninstall # remove from the environment
 ```
 
-### Enable the account rate card (real contract prices)
+### Enable the account rate card
 
-1. In **myaccount.dynatrace.com** → Identity & access management → OAuth clients → create a client with **`account-uac-read`**. Copy the Client ID (`dt0s02.…`) and Client Secret.
-2. Find your **Account UUID** (myaccount URL or Account settings).
-3. **Allow the app's outbound requests:** Settings → General → Environment management → **External requests** → add `sso.dynatrace.com` and `api.dynatrace.com` (no `https://`). *AppEngine functions cannot make external calls without this.*
-4. Open the app's **Configure rate card**, set Rate Card Source = **Account Rate Card**, paste Account ID / Client ID / Client Secret, save.
-
-Without this, the app uses the default (list-price, USD) rate card and the Official Cost KPI is hidden.
+See [How the account rate card is captured](#how-the-account-rate-card-is-captured).
 
 ---
 
@@ -315,6 +330,7 @@ Without this, the app uses the default (list-price, USD) rate card and the Offic
 | `storage:system:read` | `dt.system.events` billing data |
 | `environment-api:metrics:read` | Environment API metric access |
 | `app-settings:objects:read` | Read the rate-card settings object |
+| `document:documents:read` | Resolve dashboard IDs to names in Query Cost |
 
 ---
 

@@ -1,4 +1,7 @@
 import React, { useMemo, useState } from "react";
+import { Overview } from "./Overview";
+import { DomainCostSummary } from "../components/cockpit/DomainCostSummary";
+import { CollapsibleSection } from "../components/CollapsibleSection";
 import { Flex, Grid, Divider } from "@dynatrace/strato-components/layouts";
 import { Heading } from "@dynatrace/strato-components/typography";
 import { MeterbarIcon } from "@dynatrace/strato-icons";
@@ -45,7 +48,7 @@ const consumptionIcon = <MeterbarIcon style={{ width: 16, height: 16 }} />;
 const toRows = (data: Record<string, unknown>[] | null): ContributorRow[] =>
   (data ?? []).map((r) => ({ name: String(r.name ?? "(unspecified)"), value: Number(r.value ?? 0) }));
 
-export const Observability: React.FC<ObservabilityProps> = ({ timeRange }) => {
+const ObservabilityDetail: React.FC<ObservabilityProps> = ({ timeRange }) => {
   // Volume series
   const logsCountQ = useDql(useMemo(() => logsCountQuery(timeRange),          [timeRange]));
   const logGibQ    = useDql(useMemo(() => logIngestGibHourlyQuery(timeRange), [timeRange]));
@@ -92,11 +95,7 @@ export const Observability: React.FC<ObservabilityProps> = ({ timeRange }) => {
   const H = timeRange.hours;
 
   return (
-    <Flex flexDirection="column" gap={24} padding={24}>
-      <PageHeader
-        title="Observability"
-        subtitle={`Ingest & query consumption over the last ${H}h, with the biggest ingestion contributors per signal.`}
-      />
+    <Flex flexDirection="column" gap={24}>
 
       {/* ════════ LOG MANAGEMENT ════════ */}
       <Heading level={3}>Log Management</Heading>
@@ -106,7 +105,7 @@ export const Observability: React.FC<ObservabilityProps> = ({ timeRange }) => {
         <KpiCard label="Log Billing Cost" value={costs.isLoading ? "…" : money(logCost)} subLabel={`last ${H}h · ingest+query+retain`} isLoading={costs.isLoading} error={costs.error} colorVariant="critical" icon={consumptionIcon} info={kpiInfo(t, "logBillingCost")} />
       </Flex>
       <Grid gridTemplateColumns="repeat(auto-fit, minmax(420px, 1fr))" gap={16}>
-        <ConsumptionChart title="Log Records Ingested" series={logsCountSeries} unit="records" isLoading={logsCountQ.isLoading} error={logsCountQ.error} color={chartColor(0)} />
+        <ConsumptionChart title="Log Ingest Volume" series={logsCountSeries} unit="GiB" isLoading={logsCountQ.isLoading} error={logsCountQ.error} color={chartColor(0)} />
         <TopContributors title="Top Log Sources (6h)" unit="cost" color={chartColor(0)} rows={toRows(topLogsQ.data)} isLoading={topLogsQ.isLoading} error={topLogsQ.error} truncateStart sectionCost={costs.isLoading ? undefined : money(logCost)} costForShare={shareCost(logCost)} gate={offenderGate} />
       </Grid>
 
@@ -133,7 +132,7 @@ export const Observability: React.FC<ObservabilityProps> = ({ timeRange }) => {
         <KpiCard label="Events Billing Cost" value={costs.isLoading ? "…" : money(eventCost)} subLabel={`last ${H}h · ingest+query+retain`} isLoading={costs.isLoading} error={costs.error} colorVariant="critical" icon={consumptionIcon} info={kpiInfo(t, "eventsBillingCost")} />
       </Flex>
       <Grid gridTemplateColumns="repeat(auto-fit, minmax(420px, 1fr))" gap={16}>
-        <ConsumptionChart title="Monitoring Events" series={eventsSeries} unit="events" isLoading={eventsQ.isLoading} error={eventsQ.error} color={chartColor(5)} />
+        <ConsumptionChart title="Event Ingest Volume" series={eventsSeries} unit="GiB" isLoading={eventsQ.isLoading} error={eventsQ.error} color={chartColor(5)} />
         <TopContributors title="Events by Kind (6h)" unit="cost" color={chartColor(5)} rows={toRows(topEventsQ.data)} isLoading={topEventsQ.isLoading} error={topEventsQ.error} sectionCost={costs.isLoading ? undefined : money(eventCost)} costForShare={shareCost(eventCost)} gate={offenderGate} />
       </Grid>
 
@@ -148,10 +147,37 @@ export const Observability: React.FC<ObservabilityProps> = ({ timeRange }) => {
         <ConsumptionChart title="Business Events" series={bizSeries} unit="bizevents" isLoading={bizQ.isLoading} error={bizQ.error} color={chartColor(7)} />
         <TopContributors title="Top Business Event Types (6h)" unit="events" color={chartColor(7)} rows={toRows(topBizQ.data)} isLoading={topBizQ.isLoading} error={topBizQ.error} gate={offenderGate} />
       </Grid>
-
-      <Divider />
-      {/* Cost attribution for the data types this tab shows (logs/traces/events). */}
-      <CapabilityCostPanel include={tabIncludes("observability")} />
     </Flex>
   );
 };
+
+const includeObservability = (cap: string) => ["log management", "traces", "events", "business events"].some((p) => cap.toLowerCase().startsWith(p));
+
+/** Observability — cost first (cockpit pattern), volumes and offenders on demand. */
+export const Observability: React.FC<ObservabilityProps> = ({ timeRange }) => (
+  <Flex flexDirection="column" gap={24} padding={24} style={{ maxWidth: 1480 }}>
+    <PageHeader title="Observability" subtitle="What logs, traces, events and business events cost, what changed, and where the volume comes from." />
+    <DomainCostSummary area="Observability data" include={includeObservability} />
+    <CollapsibleSection title="Ingestion volumes & top contributors" summary="Volume per signal over the billing window and the biggest sources (top contributors scan raw data only when you ask)">
+      <ObservabilityDetail timeRange={timeRange} />
+    </CollapsibleSection>
+    <CollapsibleSection title="Week-over-week ingestion" summary="Ingestion rate, monitored hosts/services and this week vs last week (formerly the Ingestion tab)">
+      <Overview timeRange={timeRange} embedded />
+    </CollapsibleSection>
+  </Flex>
+);
+
+export { includeObservability };
+
+/** Observability area body (no page chrome) — rendered inside "Observability & Apps". */
+export const ObservabilityArea: React.FC<ObservabilityProps> = ({ timeRange }) => (
+  <>
+    <DomainCostSummary area="Observability data" include={includeObservability} />
+    <CollapsibleSection title="Ingestion volumes & top contributors" summary="Volume per signal over the billing window and the biggest sources (top contributors scan raw data only when you ask)">
+      <ObservabilityDetail timeRange={timeRange} />
+    </CollapsibleSection>
+    <CollapsibleSection title="Week-over-week ingestion" summary="Ingestion rate, monitored hosts/services and this week vs last week">
+      <Overview timeRange={timeRange} embedded />
+    </CollapsibleSection>
+  </>
+);

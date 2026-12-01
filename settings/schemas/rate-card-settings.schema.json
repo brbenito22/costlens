@@ -2,10 +2,10 @@
   "$schema": "https://developer.dynatrace.com/docs-assets/schema_strict_apps.json",
   "dynatrace": "1",
   "schemaId": "rate-card-settings",
-  "version": "0.0.4",
+  "version": "0.0.6",
   "summaryPattern": "{rate_card_type}",
-  "displayName": "Cost Center — Rate Card",
-  "description": "Configure how Cost Center obtains capability prices. Use your Account Rate Card (via OAuth client credentials) or the Dynatrace default rate card.",
+  "displayName": "CostLens — Rate Card",
+  "description": "To use your contract prices: create an OAuth client in myaccount.dynatrace.com with ONLY the permission account-uac-read, then choose Account Rate Card and fill Account ID, Client ID and Client Secret. Leave the other fields as they are.",
   "multiObject": true,
   "maxObjects": 1,
   "ordered": false,
@@ -17,12 +17,12 @@
         {
           "displayName": "Account Rate Card",
           "value": "account",
-          "description": "Fetch your contract prices from the Account Management API"
+          "description": "Your contract prices (needs Account ID, Client ID, Client Secret)"
         },
         {
           "displayName": "Default Rate Card",
           "value": "default",
-          "description": "Use Dynatrace's published list prices - https://www.dynatrace.com/pricing/rate-card/"
+          "description": "Dynatrace public list prices — nothing to fill in"
         }
       ]
     }
@@ -30,51 +30,53 @@
   "properties": {
     "rate_card_type": {
       "displayName": "Rate Card Source",
-      "type": { "$ref": "#/enums/rate_card_type" },
+      "type": {
+        "$ref": "#/enums/rate_card_type"
+      },
       "default": "default",
-      "description": "Choose 'Account Rate Card' to fetch your real contract prices from the Account Management API (requires the OAuth fields below). Choose 'Default Rate Card' to use Dynatrace public list prices — no credentials needed."
+      "description": "Account Rate Card = your contract prices. Default Rate Card = public list prices."
     },
     "account_id": {
-      "displayName": "Account ID (UUID)",
+      "displayName": "Account ID",
       "type": "text",
       "default": "",
-      "description": "Your Dynatrace Account UUID. Find it at https://myaccount.dynatrace.com → it is the UUID in the page URL (account/<UUID>), or under Account Management → Account settings. Paste only the UUID, WITHOUT the 'urn:dtaccount:' prefix."
+      "description": "The UUID in the myaccount.dynatrace.com URL (account/<UUID>). Paste only the UUID."
     },
     "client_id": {
-      "displayName": "OAuth2 Client ID",
+      "displayName": "Client ID",
       "type": "text",
       "default": "",
-      "description": "Create an OAuth client at https://myaccount.dynatrace.com → Identity & access management → OAuth clients → Create client. Grant the permission 'Account UAC read' (account-uac-read). After creating, copy the Client ID (starts with 'dt0s02.')."
+      "description": "From myaccount → Identity & access management → OAuth clients → Create client, with ONLY the permission account-uac-read. Starts with dt0s02."
     },
     "client_secret": {
-      "displayName": "OAuth2 Client Secret",
+      "displayName": "Client Secret",
       "type": "secret",
       "default": "",
-      "description": "The Client Secret shown ONCE when you create the OAuth client above. If you lost it, generate a new secret for the same client. Stored encrypted; re-enter it whenever you save changes."
-    },
-    "sso_url": {
-      "displayName": "SSO Token URL",
-      "type": "text",
-      "default": "https://sso.dynatrace.com/sso/oauth2/token",
-      "description": "OAuth token endpoint. Production tenants: keep the default. Sprint/dev tenants: use https://sso-sprint.dynatracelabs.com/sso/oauth2/token."
-    },
-    "account_api_base": {
-      "displayName": "Account Management API Base",
-      "type": "text",
-      "default": "https://api.dynatrace.com",
-      "description": "Base URL of the Account Management API. Production: keep the default https://api.dynatrace.com."
+      "description": "Shown only once when the client is created. Re-enter it whenever you save."
     },
     "subscription_id": {
-      "displayName": "Subscription UUID (optional)",
+      "displayName": "Optional · Subscription ID",
       "type": "text",
       "nullable": true,
-      "description": "Optional. Used to read Dynatrace's authoritative total cost from the Platform Subscription API. Leave empty to auto-discover the first subscription. Find it via GET /sub/v2/accounts/{account}/subscriptions."
+      "description": "Leave empty — detected automatically."
     },
     "annual_commitment": {
-      "displayName": "Annual commitment (optional)",
+      "displayName": "Optional · Annual commitment",
       "type": "float",
       "nullable": true,
-      "description": "Optional. Annual commitment amount (in your billing currency) shown in Account Management → Budget summary. Only needed if the Subscription API does not expose the budget automatically — powers the Budget strip on the Billing tab."
+      "description": "Only if the Budget strip stays empty: your annual commitment in the billing currency."
+    },
+    "sso_url": {
+      "displayName": "Advanced · SSO token URL",
+      "type": "text",
+      "default": "https://sso.dynatrace.com/sso/oauth2/token",
+      "description": "Keep the default. Only sprint/dev tenants: https://sso-sprint.dynatracelabs.com/sso/oauth2/token"
+    },
+    "account_api_base": {
+      "displayName": "Advanced · Account API base URL",
+      "type": "text",
+      "default": "https://api.dynatrace.com",
+      "description": "Keep the default."
     }
   },
   "constraints": [

@@ -25,13 +25,13 @@ export const QueryCost: React.FC = () => {
   const isEmpty = !q.isLoading && q.totalQueries === 0;
 
   return (
-    <Flex flexDirection="column" gap={24} padding={24}>
+    <Flex flexDirection="column" gap={24} padding={24} style={{ maxWidth: 1480 }}>
       <PageHeader title={t("query.title")} subtitle={t("query.subtitle")} />
 
       {isEmpty ? (
-        <Surface elevation="flat" color="primary" style={{ padding: "20px 24px" }}>
+        <div style={{ padding: "20px 24px", borderRadius: 16, background: Colors.Background.Container.Primary.Default }}>
           <Text textStyle="base">{t("query.empty")}</Text>
-        </Surface>
+        </div>
       ) : (
         <>
           <QueryCostKpis q={q} />
@@ -45,8 +45,6 @@ export const QueryCost: React.FC = () => {
             />
           )}
 
-          <Divider />
-
           <QuerySpenderTable
             axis={axis}
             onAxisChange={setAxis}
@@ -55,12 +53,10 @@ export const QueryCost: React.FC = () => {
             isLoading={q.isLoading}
           />
 
-          {/* ── Fair-use note ───────────────────────────────────────────────── */}
-          <Surface elevation="flat" color="primary" style={{ padding: "14px 18px" }}>
-            <Text textStyle="small" style={{ color: Colors.Text.Neutral.Default, lineHeight: 1.55 }}>
-              {t("query.privacy")}
-            </Text>
-          </Surface>
+          {/* Fair-use note — a footnote, not a panel */}
+          <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued, lineHeight: 1.55 }}>
+            {t("query.privacy")}
+          </Text>
         </>
       )}
     </Flex>

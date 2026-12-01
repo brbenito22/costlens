@@ -1,4 +1,8 @@
+import { rateSourceLabel } from "../constants/rateCard";
 import React, { useMemo } from "react";
+import { DomainCostSummary } from "../components/cockpit/DomainCostSummary";
+import { CollapsibleSection } from "../components/CollapsibleSection";
+import { Cloud } from "./Cloud";
 import { Flex, Divider } from "@dynatrace/strato-components/layouts";
 import { Heading, Text } from "@dynatrace/strato-components/typography";
 import { MeterbarIcon } from "@dynatrace/strato-icons";
@@ -12,10 +16,8 @@ import { useLang } from "../context/LanguageContext";
 import { kpiInfo } from "../i18n/kpiInfo";
 import { normalizeCapabilityName } from "../constants/rateCard";
 import { PageHeader } from "../components/PageHeader";
-import { CapabilityCostPanel } from "../components/CapabilityCostPanel";
 import { KubernetesSection } from "../components/KubernetesSection";
 import { HostInventoryTable, cloudProvider, type HostRow, type HostLicense } from "../components/HostInventoryTable";
-import { tabIncludes } from "../constants/capabilityInfo";
 import { fmtPct, num, singleCount } from "../utils/format";
 import {
   fullStackHostCountQuery,
@@ -42,7 +44,7 @@ function byName(data: unknown, field: string): Map<string, number> {
   return m;
 }
 
-export const Infrastructure: React.FC<InfrastructureProps> = ({ timeRange }) => {
+const HostsDetail: React.FC<InfrastructureProps> = ({ timeRange }) => {
   // Entity-based counts (reliable)
   const fsCountQ    = useDql(useMemo(() => fullStackHostCountQuery(),  []));
   const infraCountQ = useDql(useMemo(() => infraHostCountQuery(),      []));
@@ -118,12 +120,7 @@ export const Infrastructure: React.FC<InfrastructureProps> = ({ timeRange }) => 
         .join(" · ");
 
   return (
-    <Flex flexDirection="column" gap={24} padding={24}>
-
-      <PageHeader
-        title="Infrastructure & K8s"
-        subtitle={`Monitored hosts, license consumption and Kubernetes footprint over the last ${timeRange.hours}h.`}
-      />
+    <Flex flexDirection="column" gap={24}>
 
       {/* ══ Host Monitoring ═════════════════════════════════════════════════════ */}
       <Flex flexDirection="column" gap={8}>
@@ -133,7 +130,7 @@ export const Infrastructure: React.FC<InfrastructureProps> = ({ timeRange }) => 
           <KpiCard label="Full Stack Monitoring"  value={fsCountQ.isLoading ? "…" : formatCount(fsCount)}     subLabel="hosts with Full Stack agent"  isLoading={fsCountQ.isLoading} error={fsCountQ.error} icon={consumptionIcon} info={kpiInfo(t, "fullStackHosts")} />
           <KpiCard label="Infrastructure Monitoring" value={infraCountQ.isLoading ? "…" : formatCount(infraCount)} subLabel="hosts with Infrastructure agent" isLoading={infraCountQ.isLoading} error={infraCountQ.error} colorVariant="positive" icon={consumptionIcon} info={kpiInfo(t, "infraHosts")} />
           <KpiCard label="Fleet Avg CPU" value={cpuQ.isLoading ? "…" : fmtPct(fleetAvgCpu)} subLabel={`avg CPU usage · ${cpuByName.size} host(s) reporting · last ${timeRange.hours}h`} isLoading={cpuQ.isLoading} error={cpuQ.error} colorVariant="warning" icon={consumptionIcon} info={kpiInfo(t, "fleetCpu")} />
-          <KpiCard label="Host License Cost" value={licenseQ.isLoading || rateCard.isLoading ? "…" : money(totalLicenseCost)} subLabel={`${rateCard.source === "account" ? "account" : "default"} rate · last ${timeRange.hours}h`} isLoading={licenseQ.isLoading || rateCard.isLoading} error={licenseQ.error} colorVariant="critical" icon={consumptionIcon} info={kpiInfo(t, "hostLicenseCost")} />
+          <KpiCard label="Host License Cost" value={licenseQ.isLoading || rateCard.isLoading ? "…" : money(totalLicenseCost)} subLabel={`${rateSourceLabel(rateCard.source).replace(" rate card", "").toLowerCase()} rate · last ${timeRange.hours}h`} isLoading={licenseQ.isLoading || rateCard.isLoading} error={licenseQ.error} colorVariant="critical" icon={consumptionIcon} info={kpiInfo(t, "hostLicenseCost")} />
           {vmCount > 0 && (
             <KpiCard label="Virtual Machines" value={formatCount(vmCount)} subLabel="hypervisor VMs" isLoading={vmQ.isLoading} error={vmQ.error} info={kpiInfo(t, "virtualMachines")} />
           )}
@@ -156,7 +153,7 @@ export const Infrastructure: React.FC<InfrastructureProps> = ({ timeRange }) => 
         <Heading level={3}>Host Inventory</Heading>
         <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>
           License consumption per host from billing usage events (Full-Stack gibibyte-hours / Infrastructure host-hours),
-          priced with the {rateCard.source === "account" ? "account" : "default"} rate card. Window: last {timeRange.hours}h.
+          priced with the {rateSourceLabel(rateCard.source).replace(" rate card", "").toLowerCase()} rate card. Window: last {timeRange.hours}h.
           The <strong>Cloud</strong> column shows hosts inherited from a cloud provider (OneAgent installed on EC2 / Azure VM / GCE); the
           <strong> Mode</strong> column shows how each is being monitored (Full-Stack, Infrastructure, …). The same license quantity
           also drives the per-tile drill-down on the Cloud tab (not double-billed).
@@ -172,14 +169,35 @@ export const Infrastructure: React.FC<InfrastructureProps> = ({ timeRange }) => 
         />
       </Flex>
 
-      <Divider />
-
-      {/* ══ Kubernetes ══════════════════════════════════════════════════════════ */}
-      <KubernetesSection timeRange={timeRange} />
-
-      <Divider />
-      {/* Cost attribution for host/K8s capabilities (Full-Stack, Infra, K8s…). */}
-      <CapabilityCostPanel include={tabIncludes("infrastructure")} />
     </Flex>
   );
 };
+
+/** Capabilities shown on the merged Infrastructure & Cloud tab. */
+const INFRA_CLOUD_PREFIXES = ["full-stack", "infrastructure", "kubernetes", "foundation", "runtime", "metrics", "code monitoring", "mainframe", "security posture", "database"];
+const includeInfraCloud = (cap: string) => INFRA_CLOUD_PREFIXES.some((p) => cap.toLowerCase().startsWith(p));
+
+/**
+ * Infrastructure & Cloud — merged tab (was two tabs). Cost first, using the
+ * cockpit pattern; operational detail (hosts, Kubernetes, cloud providers)
+ * sits in collapsible sections whose queries only run when opened.
+ */
+export const Infrastructure: React.FC<InfrastructureProps> = ({ timeRange }) => (
+  <Flex flexDirection="column" gap={24} padding={24} style={{ maxWidth: 1480 }}>
+    <PageHeader
+      title="Infrastructure & Cloud"
+      subtitle="What hosts, Kubernetes and cloud monitoring cost, what changed, and the inventory behind it."
+    />
+    <DomainCostSummary area="Infrastructure & Cloud" include={includeInfraCloud} />
+    <Heading level={4} style={{ margin: "8px 0 0" }}>Inventory &amp; usage</Heading>
+    <CollapsibleSection title="Hosts" summary="Monitored hosts by mode, CPU, license consumption per host">
+      <HostsDetail timeRange={timeRange} />
+    </CollapsibleSection>
+    <CollapsibleSection title="Kubernetes" summary="Clusters, nodes, namespaces, workloads and pod-hours">
+      <KubernetesSection timeRange={timeRange} />
+    </CollapsibleSection>
+    <CollapsibleSection title="Cloud providers" summary="AWS, Azure and GCP services, cloud-hosted hosts and cloud metrics cost">
+      <Cloud timeRange={timeRange} embedded />
+    </CollapsibleSection>
+  </Flex>
+);

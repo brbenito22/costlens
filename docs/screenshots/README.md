@@ -1,17 +1,17 @@
 # Screenshots
 
-Drop the app screenshots here with **exactly these filenames** so the links in the
-root `README.md` render on GitHub:
+Screens used by the root `README.md` (CostLens, captured on a test tenant with default list prices):
 
-| Filename | Screen |
-|----------|--------|
-| `overview.png` | Overview — Environment Consumption Overview |
-| `infrastructure-k8s.png` | Infrastructure & K8s |
-| `observability.png` | Observability |
-| `applications.png` | Applications |
-| `billing.png` | Billing & Cost Analysis |
-| `predictions.png` | Consumption Predictions |
-| `settings-rate-card.png` | Settings — Rate Card configuration |
-
-To add them: save each PNG here with the name above and commit, or upload via the
-GitHub web UI (Add file → Upload files) into `docs/screenshots/`.
+| File | Screen |
+|------|--------|
+| `cockpit.jpg` | Cost Cockpit — headline numbers and signals |
+| `cockpit-flow.jpg` | Cost Cockpit — Follow the money (Sankey) |
+| `infra-cloud.jpg` | Infra & Cloud |
+| `cloud-providers.jpg` | Infra & Cloud — AWS / Azure / GCP services |
+| `observability-apps.jpg` | Observability & Apps |
+| `billing.jpg` | Billing — cost over time |
+| `billing-compare.jpg` | Billing — what went up, what went down |
+| `capability-detail.jpg` | Capability detail sheet |
+| `cost-allocation.jpg` | Cost Allocation |
+| `query-cost.jpg` | Query Cost |
+| `settings-rate-card.jpg` | Settings — Rate Card |

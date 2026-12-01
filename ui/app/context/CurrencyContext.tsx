@@ -28,8 +28,12 @@ export const CurrencyProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   const value = useMemo<CurrencyContextValue>(() => {
     const locale = LOCALE_BY_CURRENCY[currency] ?? "en-US";
-    const money = (v: number, dec = 2) =>
-      !isFinite(v) ? "—" : v.toLocaleString(locale, { style: "currency", currency, minimumFractionDigits: dec, maximumFractionDigits: dec });
+    // Sub-1 amounts get 4 decimals by default, otherwise small capabilities all read "$0.00".
+    const money = (v: number, dec?: number) => {
+      if (!isFinite(v)) return "—";
+      const d = dec ?? (v !== 0 && Math.abs(v) < 1 ? 4 : 2);
+      return v.toLocaleString(locale, { style: "currency", currency, minimumFractionDigits: d, maximumFractionDigits: d });
+    };
     const unitPrice = (v: number) => {
       const d = v < 0.01 ? 6 : v < 0.1 ? 4 : 2;
       return !isFinite(v) ? "—" : v.toLocaleString(locale, { style: "currency", currency, minimumFractionDigits: d, maximumFractionDigits: d });

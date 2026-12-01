@@ -26,6 +26,8 @@ import type { TimeRangeOption } from "../types";
 
 interface CloudProps {
   timeRange: TimeRangeOption;
+  /** Kept for call-site compatibility — Cloud now always renders embedded in Infra & Cloud. */
+  embedded?: boolean;
 }
 
 interface InventoryRow { svc: string; count: number }
@@ -60,6 +62,8 @@ const GCP_SERVICES = [
   "GKE", "Cloud Run", "Load Balancing", "Pub/Sub", "BigQuery",
 ];
 
+const PROVIDER_DOT: Record<string, string> = { AWS: "#FF9900", Azure: "#3B9CFF", GCP: "#34A853" };
+
 const ServiceCatalog: React.FC<{
   services: string[];
   inventory: InventoryRow[];
@@ -67,7 +71,7 @@ const ServiceCatalog: React.FC<{
 }> = ({ services, inventory, onSelect }) => {
   const byName = new Map(inventory.map((r) => [r.svc, r.count]));
   return (
-    <Grid gridTemplateColumns="repeat(auto-fill, minmax(170px, 1fr))" gap={8}>
+    <Grid gridTemplateColumns="repeat(auto-fill, minmax(180px, 1fr))" gap={12}>
       {services.map((s) => {
         const count = byName.get(s);
         const tracked = count !== undefined;
@@ -75,38 +79,46 @@ const ServiceCatalog: React.FC<{
         // Tile is clickable only when we have a query for it (present in CLOUD_SERVICES).
         // Untracked catalog entries render as static Surface (no drill-down target).
         const canDrill = Boolean(CLOUD_SERVICES[s]);
-        const style: React.CSSProperties = {
-          padding: "10px 12px",
-          display: "flex",
-          flexDirection: "column",
-          gap: 2,
-          cursor: canDrill ? "pointer" : "default",
-        };
         const handleActivate = () => { if (canDrill) onSelect(s); };
+        const accent = PROVIDER_DOT[CLOUD_SERVICES[s]?.provider ?? ""] ?? Colors.Border.Neutral.Accent;
         return (
-          <Surface
+          <div
             key={s}
-            elevation="flat"
-            style={style}
+            className={canDrill ? "cc-clickable" : undefined}
             onClick={canDrill ? handleActivate : undefined}
             onKeyDown={canDrill ? (e: React.KeyboardEvent) => {
               if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleActivate(); }
             } : undefined}
             role={canDrill ? "button" : undefined}
             tabIndex={canDrill ? 0 : undefined}
+            style={{
+              position: "relative",
+              overflow: "hidden",
+              padding: "12px 14px",
+              display: "flex",
+              flexDirection: "column",
+              gap: 4,
+              borderRadius: 14,
+              border: `1px solid ${monitored ? accent : Colors.Border.Neutral.Default}`,
+              background: monitored ? `linear-gradient(135deg, ${accent}22, transparent 70%), ${Colors.Background.Surface.Default}` : Colors.Background.Surface.Default,
+              opacity: tracked ? 1 : 0.6,
+            }}
           >
             <Flex justifyContent="space-between" alignItems="baseline" gap={6}>
-              <Text textStyle="small-emphasized" style={{ color: Colors.Text.Neutral.Default }}>{s}</Text>
+              <Flex alignItems="center" gap={6} style={{ minWidth: 0 }}>
+                <span style={{ width: 7, height: 7, borderRadius: 999, background: monitored ? accent : Colors.Border.Neutral.Default, flexShrink: 0 }} />
+                <Text textStyle="small-emphasized" style={{ color: Colors.Text.Neutral.Default, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{s}</Text>
+              </Flex>
               {tracked && (
-                <Text textStyle="small-emphasized" style={{ color: monitored ? Colors.Text.Success.Default : Colors.Text.Neutral.Subdued }}>
+                <span style={{ fontSize: 16, fontWeight: 700, color: monitored ? Colors.Text.Neutral.Default : Colors.Text.Neutral.Subdued }}>
                   {formatCount(count)}
-                </Text>
+                </span>
               )}
             </Flex>
             <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued, fontSize: "11px" }}>
-              {monitored ? "monitored · click for details" : tracked ? "no entities" : "not tracked"}
+              {monitored ? "monitored · click for details" : tracked ? (canDrill ? "no entities · click to check" : "no entities") : "not tracked"}
             </Text>
-          </Surface>
+          </div>
         );
       })}
     </Grid>
@@ -156,10 +168,6 @@ export const Cloud: React.FC<CloudProps> = ({ timeRange }) => {
 
   return (
     <Flex flexDirection="column" gap={24} padding={24}>
-      <PageHeader
-        title="Cloud"
-        subtitle={t("cloud.subtitle")}
-      />
 
       {/* ════════ SUMMARY KPIs ════════ */}
       <Flex gap={12} flexWrap="wrap">
@@ -282,9 +290,6 @@ export const Cloud: React.FC<CloudProps> = ({ timeRange }) => {
       </Flex>
 
       {/* Side sheet with the drill-down list of entities for the selected service. */}
-      <Divider />
-      {/* Cost attribution for cloud-relevant capabilities (host billing + metrics). */}
-      <CapabilityCostPanel include={tabIncludes("cloud")} />
 
       <CloudServiceSheet
         serviceKey={selectedSvc}
