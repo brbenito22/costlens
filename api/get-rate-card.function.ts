@@ -1,6 +1,6 @@
 import { appSettingsObjectsClient } from "@dynatrace-sdk/client-app-settings-v2";
 import { defaultRateCard } from "../ui/app/constants/rateCard";
-import { fetchEnvironmentCosts } from "./environmentCosts";
+import { fetchEnvironmentCosts, retryDelay, setDeadline, timeLeft, RUN_BUDGET_MS } from "./environmentCosts";
 import type {
   RateCardFunctionResponse,
   RateCardResponse,
@@ -53,10 +53,12 @@ async function authenticate(
 /**
  * GET with retry: the Account Management API rate-limits (HTTP 429), and a
  * dropped page silently lowered tenant totals. 429 / 5xx are retried with
- * exponential backoff, honouring Retry-After when the API sends it.
+ * backoff (honouring Retry-After) — but never past the run's time budget,
+ * because a function that times out loses the whole response.
  */
 async function getJson(url: string, token: string): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
+    if (timeLeft() < 2_000) throw new Error(`${url} → time budget exhausted`);
     const res = await fetch(url, {
       method: "GET",
       redirect: "follow",
@@ -64,10 +66,9 @@ async function getJson(url: string, token: string): Promise<unknown> {
     });
     if (res.ok) return res.json();
     const retryable = res.status === 429 || res.status >= 500;
-    if (!retryable || attempt >= 6) throw new Error(`${url} → HTTP ${res.status}: ${await res.text()}`);
-    const after = Number(res.headers.get("retry-after"));
-    const wait = isFinite(after) && after > 0 ? after * 1000 : 1000 * 2 ** attempt;
-    await new Promise((r) => setTimeout(r, Math.min(20_000, wait) + Math.floor(Math.random() * 400)));
+    const wait = retryable ? retryDelay(attempt, Number(res.headers.get("retry-after")) || undefined) : null;
+    if (wait === null) throw new Error(`${url} → HTTP ${res.status}: ${await res.text()}`);
+    await new Promise((r) => setTimeout(r, wait));
   }
 }
 
@@ -453,6 +454,7 @@ async function fetchOfficialCost(
  * when "account" mode isn't configured.
  */
 export default async function (): Promise<RateCardFunctionResponse> {
+  setDeadline(RUN_BUDGET_MS);
   try {
     const stored = await appSettingsObjectsClient.getEffectiveAppSettingsValues({ schemaId: SCHEMA_ID });
     const settings = stored.items?.[0]?.value as RateCardSettings | undefined;

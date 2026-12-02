@@ -3,21 +3,26 @@ import type { EnvironmentCost, EnvironmentCapabilityCost } from "../ui/app/const
 /**
  * Official cost PER ENVIRONMENT (tenant) of the account.
  *
- * Source: GET /sub/v3/accounts/{account}/subscriptions/{sub}/environments/cost
- * (scope account-uac-read). Response: data[] { environmentId, cost[] {
- * startTime, endTime, value, currencyCode, capabilityKey, capabilityName } }.
- * https://docs.dynatrace.com/docs/dynatrace-api/account-management-api/dynatrace-platform-subscription-api/cost/get-cost-environment
+ * Two Account Management endpoints, each used for what it does reliably:
  *
- * Two field lessons shaped this module:
- *  1. Rows are NOT daily — the API returns the total of the requested window.
- *     So every figure the UI needs (billing period, last 30d, previous 30d,
- *     this week, last week) is requested as its OWN window.
- *  2. Paginated requests (page-key) failed on a customer account and lost
- *     data. Requests are therefore made PER ENVIRONMENT (environmentIds=…),
- *     which keeps each response to one small page. Environment ids come from
- *     a discovery call plus the optional environment list (account-env-read),
- *     which also provides friendly names.
- * https://docs.dynatrace.com/docs/dynatrace-api/account-management-api/environment-management-api/get-environments-api-v3
+ *  1. TOTALS — GET /sub/v2/accounts/{acc}/subscriptions/{sub}/cost?environmentIds={env}
+ *     One call per tenant, no pagination, rows split by date. This is the
+ *     same source as the whole-account total, so every tenant window
+ *     (billing period, last 30d, previous 30d, weeks) matches Account
+ *     Management exactly.
+ *     https://docs.dynatrace.com/docs/dynatrace-api/account-management-api/dynatrace-platform-subscription-api/cost/get-cost
+ *
+ *  2. CAPABILITY SPLIT — GET /sub/v3/.../environments/cost (per capability)
+ *     Only the last 60 days, in 14-day windows with large pages. Each day's
+ *     capability values are scaled to that day's official total, so the split
+ *     always adds up to the official number.
+ *     https://docs.dynatrace.com/docs/dynatrace-api/account-management-api/dynatrace-platform-subscription-api/cost/get-cost-environment
+ *
+ * Field lessons behind this design:
+ *  - The API rate-limits (HTTP 429). Dropped pages silently lowered totals,
+ *    so calls are retried with backoff — but always within a global time
+ *    budget, because a function that times out loses everything.
+ *  - Long paginated v3 windows came back incomplete; v2 per tenant does not paginate.
  */
 
 type GetJson = (url: string, token: string) => Promise<unknown>;
@@ -31,42 +36,33 @@ interface CostRow {
 }
 type Page = { data?: Array<{ environmentId?: string; cost?: CostRow[] }>; nextPageKey?: string };
 
-/** capabilityKey → { name, value, per-day values } for one environment and one window. */
+/** capabilityKey → { name, value, per-day values } for one environment. */
 type CapTotals = Map<string, { name: string; value: number; days: Map<string, number> }>;
 
 const DAY = 86_400_000;
-const MAX_PAGES = 60;
-const MAX_REQUESTS = 240;
-/**
- * The Account Management API rate-limits (HTTP 429) — field diagnostics showed
- * pages 6+ of a window and whole tenants failing with 429, which is what made
- * tenant totals far below Account Management. So: few parallel calls, big
- * pages (fewer calls) and retry with backoff on 429 / 5xx.
- */
+const MAX_PAGES = 30;
 const PARALLEL = 3;
 const PAGE_SIZE = 1000;
 const CHUNK = 14 * DAY;
-const RETRIES = 6;
+const RETRIES = 5;
+/** Per-run time budget for the whole function (app functions have a hard runtime limit). */
+export const RUN_BUDGET_MS = 75_000;
 
-const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
-
-/** getJson with retry + exponential backoff on HTTP 429 (rate limit) and 5xx. */
-function withRetry(getJson: GetJson): GetJson {
-  return async (url, token) => {
-    for (let i = 0; ; i++) {
-      try {
-        return await getJson(url, token);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        if (i >= RETRIES || !/HTTP (429|5\d\d)/.test(msg)) throw e;
-        await sleep(Math.min(20_000, 1000 * 2 ** i) + Math.floor(Math.random() * 400));
-      }
-    }
-  };
+// ── Time budget shared by every Account Management call of one function run ──
+let deadline = Number.POSITIVE_INFINITY;
+/** Sets the time budget (ms from now) for all retries in this run. */
+export function setDeadline(msFromNow: number): void {
+  deadline = Date.now() + msFromNow;
 }
+export const timeLeft = () => deadline - Date.now();
 
-/** Set to false when the API rejects page-size, so later calls skip it. */
-let pageSizeAccepted = true;
+/** Backoff before retry `attempt`, or null when out of retries / out of time. */
+export function retryDelay(attempt: number, retryAfterSec?: number): number | null {
+  if (attempt >= RETRIES) return null;
+  const base = retryAfterSec && retryAfterSec > 0 ? retryAfterSec * 1000 : 800 * 2 ** attempt;
+  const wait = Math.min(8_000, base) + Math.floor(Math.random() * 300);
+  return timeLeft() - wait > 3_000 ? wait : null;
+}
 
 /** "HTTP 400: …" first — the URL in getJson's message pushed the status out of view. */
 export function shortError(e: unknown): string {
@@ -76,13 +72,10 @@ export function shortError(e: unknown): string {
 }
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+const dayKey = (raw: unknown) => String(raw ?? "").slice(0, 10);
+const dayMs = (d: string) => Date.parse(`${d}T00:00:00Z`);
 
-/**
- * Share of a cost row that falls inside the requested window. The API returns
- * every booking that OVERLAPS the window, not clipped to it — a 7-day request
- * came back with ~half of the 30-day cost. Rows with their own start/end are
- * prorated by overlap; rows without them are kept whole.
- */
+/** Share of a cost row inside [from, to): bookings overlapping the window are not clipped by the API. */
 function overlapShare(r: CostRow, from: number, to: number): number {
   const a = Date.parse(String(r.startTime ?? ""));
   const b = Date.parse(String(r.endTime ?? ""));
@@ -99,18 +92,16 @@ function add(acc: Map<string, CapTotals>, envId: string, rows: CostRow[], from: 
     const key = String(r.capabilityKey ?? r.capabilityName ?? "unknown");
     const cur = caps.get(key) ?? { name: String(r.capabilityName ?? r.capabilityKey ?? "Unknown"), value: 0, days: new Map<string, number>() };
     cur.value += v;
-    const day = String(r.startTime ?? "").slice(0, 10);
+    const day = dayKey(r.startTime);
     if (day) cur.days.set(day, (cur.days.get(day) ?? 0) + v);
     caps.set(key, cur);
   }
   acc.set(envId, caps);
 }
 
-/**
- * One window, optionally filtered to one environment. Follows page-key while
- * it works; a failing later page keeps what was already received and is
- * reported back. Throws only when the FIRST page fails.
- */
+let pageSizeAccepted = true;
+
+/** One v3 window, optionally for one environment. Follows page-key; a failing later page is reported. */
 async function fetchWindow(
   getJson: GetJson,
   base: string,
@@ -130,7 +121,7 @@ async function fetchWindow(
     first = (await getJson(`${base}?${q}${pageSizeAccepted ? `&page-size=${PAGE_SIZE}` : ""}`, token)) as Page;
   } catch (e) {
     if (!pageSizeAccepted || !/HTTP 400/.test(e instanceof Error ? e.message : String(e))) throw e;
-    pageSizeAccepted = false; // API does not take page-size — continue with its default
+    pageSizeAccepted = false; // API does not take page-size — use its default
     first = (await getJson(`${base}?${q}`, token)) as Page;
   }
   let key = eat(first);
@@ -154,51 +145,17 @@ async function fetchWindow(
   return { acc, warn: null };
 }
 
-/**
- * Official billing-period total of ONE environment from the aggregate cost
- * endpoint (GET /sub/v2/.../cost?environmentIds=…). This is the same source
- * that gives the correct whole-account total, so a tenant's total matches
- * Account Management even when the per-capability v3 windows are incomplete.
- * https://docs.dynatrace.com/docs/dynatrace-api/account-management-api/dynatrace-platform-subscription-api/cost/get-cost
- */
-async function fetchEnvPeriodTotal(
-  getJson: GetJson,
-  v2Base: string,
-  token: string,
-  envId: string,
-  from: number,
-): Promise<number | null> {
-  try {
-    const res = (await getJson(`${v2Base}?environmentIds=${encodeURIComponent(envId)}`, token)) as { data?: CostRow[] } | CostRow[];
-    const rows = Array.isArray(res) ? res : res.data ?? [];
-    let total = 0;
-    let n = 0;
-    for (const r of rows) {
-      const v = Number(r.value);
-      const ts = Date.parse(String(r.startTime ?? r.endTime ?? ""));
-      if (!isFinite(v) || (isFinite(ts) && ts < from)) continue;
-      total += v;
-      n++;
-    }
-    return n > 0 ? total : null;
-  } catch {
-    return null;
+/** Official daily totals of one environment (v2, no pagination). Null when unavailable. */
+async function fetchEnvDaily(getJson: GetJson, v2Base: string, token: string, envId: string): Promise<Map<string, number> | null> {
+  const res = (await getJson(`${v2Base}?environmentIds=${encodeURIComponent(envId)}`, token)) as { data?: CostRow[] } | CostRow[];
+  const rows = Array.isArray(res) ? res : res.data ?? [];
+  const days = new Map<string, number>();
+  for (const r of rows) {
+    const v = Number(r.value);
+    const d = dayKey(r.startTime ?? r.endTime);
+    if (isFinite(v) && d) days.set(d, (days.get(d) ?? 0) + v);
   }
-}
-
-/**
- * Makes per-capability period values add up to the official tenant total.
- * Shares come from the period windows when present, otherwise from the last 30 days.
- */
-function reconcile(caps: EnvironmentCapabilityCost[], target: number | null): "v2" | "v3" | "v3-scaled" | "v30-shares" {
-  if (target === null) return "v3";
-  const sum = caps.reduce((s, c) => s + c.periodTotal, 0);
-  if (sum > 0 && Math.abs(sum - target) <= target * 0.005) return "v3";
-  const basis = sum > 0 ? (c: EnvironmentCapabilityCost) => c.periodTotal : (c: EnvironmentCapabilityCost) => c.last30;
-  const base = caps.reduce((s, c) => s + basis(c), 0);
-  if (base <= 0) return "v3";
-  for (const c of caps) c.periodTotal = (basis(c) / base) * target;
-  return sum > 0 ? "v3-scaled" : "v30-shares";
+  return days.size ? days : null;
 }
 
 /** Optional friendly names + urls (account-env-read). Empty map when not permitted. */
@@ -246,11 +203,11 @@ interface Windows {
   prevWeek: [number, number];
 }
 
-/** Every window on UTC day boundaries, so all of them are cut from the same daily series. */
+/** Every window on UTC day boundaries. */
 function windows(periodFrom: string | undefined): Windows {
   const today = Math.floor(Date.now() / DAY) * DAY;
   const end = today + DAY; // includes today (partial)
-  const p = periodFrom ? Date.parse(`${periodFrom.slice(0, 10)}T00:00:00Z`) : NaN;
+  const p = periodFrom ? dayMs(periodFrom.slice(0, 10)) : NaN;
   return {
     period: [isFinite(p) ? p : today - 29 * DAY, end],
     last30: [today - 29 * DAY, end],
@@ -261,12 +218,17 @@ function windows(periodFrom: string | undefined): Windows {
   };
 }
 
-/**
- * Daily cost per environment and capability over [from, to), requested in
- * 7-day chunks (all environments × chunks share one small worker pool).
- * A failing chunk is retried once and then reported; it never drops the rest.
- */
-async function fetchDaily(
+function sumDays(days: Map<string, number>, [from, to]: [number, number]): number {
+  let s = 0;
+  for (const [d, x] of days) {
+    const t = dayMs(d);
+    if (t >= from && t < to) s += x;
+  }
+  return s;
+}
+
+/** Capability split of the last 60 days per environment (v3, 14-day windows). */
+async function fetchSplit(
   getJson: GetJson,
   base: string,
   token: string,
@@ -278,17 +240,14 @@ async function fetchDaily(
   const chunks: Array<[number, number]> = [];
   for (let a = from; a < to; a += CHUNK) chunks.push([a, Math.min(a + CHUNK, to)]);
   const one = async (id: string, a: number, b: number) => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const r = await fetchWindow(getJson, base, token, a, b, id);
-        if (r.warn) notes.push(`${id.slice(0, 8)} ${iso(a).slice(0, 10)} ${r.warn}`);
-        return { id, caps: r.acc.get(id) };
-      } catch (e) {
-        if (attempt === 1) notes.push(`${id.slice(0, 8)} ${iso(a).slice(0, 10)} failed (${shortError(e)})`);
-        else await new Promise((res) => setTimeout(res, 1500));
-      }
+    try {
+      const r = await fetchWindow(getJson, base, token, a, b, id);
+      if (r.warn) notes.push(`${id.slice(0, 8)} ${iso(a).slice(0, 10)} ${r.warn}`);
+      return { id, caps: r.acc.get(id) };
+    } catch (e) {
+      notes.push(`${id.slice(0, 8)} ${iso(a).slice(0, 10)} split failed (${shortError(e)})`);
+      return { id, caps: undefined as CapTotals | undefined };
     }
-    return { id, caps: undefined as CapTotals | undefined };
   };
   const results = await pool(ids.flatMap((id) => chunks.map(([a, b]) => () => one(id, a, b))));
   const out = new Map<string, CapTotals>();
@@ -305,55 +264,78 @@ async function fetchDaily(
   return out;
 }
 
-/** Sum of the days inside [from, to). */
-function sumDays(days: Map<string, number>, [from, to]: [number, number]): number {
-  let s = 0;
-  for (const [d, x] of days) {
-    const t = Date.parse(`${d}T00:00:00Z`);
-    if (t >= from && t < to) s += x;
-  }
-  return s;
+/** True when the totals come per day (most of the last 60 days present), not as larger bookings. */
+function isDaily(official: Map<string, number>, from: number): boolean {
+  let n = 0;
+  for (const d of official.keys()) if (dayMs(d) >= from) n++;
+  return n >= 30;
 }
 
-/** Per-capability totals for every window, all cut from the same daily series. */
-function assemble(caps: CapTotals | undefined, W: Windows): EnvironmentCapabilityCost[] {
-  const out: EnvironmentCapabilityCost[] = [];
-  const dailyFrom = W.prev30[0];
-  for (const [key, c] of caps ?? []) {
-    const daily = [...c.days.entries()]
-      .filter(([d]) => Date.parse(`${d}T00:00:00Z`) >= dailyFrom)
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([day, value]) => ({ day, value }));
-    out.push({
-      key,
+/**
+ * Capability rows whose values add up to the official daily totals:
+ * each split day is scaled to that day's official total; days before the
+ * split window are distributed by the capability shares of the split window.
+ */
+function assemble(split: CapTotals | undefined, official: Map<string, number> | null, W: Windows): EnvironmentCapabilityCost[] {
+  const caps = [...(split ?? new Map()).entries()].map(([key, c]) => ({ key, name: c.name, days: new Map(c.days) }));
+  const splitFrom = W.prev30[0];
+
+  if (official && isDaily(official, splitFrom)) {
+    if (caps.length === 0) caps.push({ key: "all", name: "All capabilities (split unavailable)", days: new Map() });
+    // Shares of the split window (before scaling) for days the split does not cover.
+    const share = new Map(caps.map((c) => [c.key, [...c.days.values()].reduce((s, x) => s + x, 0)]));
+    const shareTotal = [...share.values()].reduce((s, x) => s + x, 0);
+    const sumByDay = new Map<string, number>();
+    for (const c of caps) for (const [d, x] of c.days) sumByDay.set(d, (sumByDay.get(d) ?? 0) + x);
+    // Split days → scaled to the official total of the same day.
+    for (const c of caps) for (const [d, x] of c.days) {
+      const s = sumByDay.get(d) ?? 0;
+      c.days.set(d, s > 0 ? (x / s) * (official.get(d) ?? 0) : 0);
+    }
+    // Official days without split rows (older than 60 days, or a failed window) → by shares.
+    for (const [d, v] of official) {
+      if (sumByDay.get(d)) continue;
+      for (const c of caps) {
+        const f = shareTotal > 0 ? (share.get(c.key) ?? 0) / shareTotal : 1 / caps.length;
+        c.days.set(d, (c.days.get(d) ?? 0) + v * f);
+      }
+    }
+  }
+
+  return caps
+    .map((c) => ({
+      key: c.key,
       name: c.name,
       periodTotal: sumDays(c.days, W.period),
       last30: sumDays(c.days, W.last30),
       prev30: sumDays(c.days, W.prev30),
       week: sumDays(c.days, W.week),
       prevWeek: sumDays(c.days, W.prevWeek),
-      daily,
-    });
-  }
-  return out.filter((c) => c.periodTotal || c.last30 || c.prev30).sort((a, b) => b.periodTotal - a.periodTotal);
+      daily: [...c.days.entries()]
+        .filter(([d]) => dayMs(d) >= splitFrom)
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([day, value]) => ({ day, value })),
+    }))
+    .filter((c) => c.periodTotal || c.last30 || c.prev30)
+    .sort((a, b) => b.periodTotal - a.periodTotal);
 }
 
-const k = (v: number) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0));
+const kfmt = (v: number) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0));
 
 export async function fetchEnvironmentCosts(
-  getJson: GetJson,
+  getJsonRaw: GetJson,
   apiBase: string,
   accountId: string,
   subId: string,
   token: string,
   periodFrom: string | undefined,
 ): Promise<{ environments: EnvironmentCost[]; diag: string }> {
+  const getJson = getJsonRaw; // the caller's getJson retries 429 / 5xx inside the time budget
+  pageSizeAccepted = true;
   const base = `${apiBase}/sub/v3/accounts/${accountId}/subscriptions/${subId}/environments/cost`;
   const v2Base = `${apiBase}/sub/v2/accounts/${accountId}/subscriptions/${subId}/cost`;
   const W = windows(periodFrom);
   const notes: string[] = [];
-  getJson = withRetry(getJson);
-  pageSizeAccepted = true;
 
   // 1) Environment ids: environment list (optional scope) + one short discovery call.
   const list = await fetchEnvList(getJson, apiBase, accountId, token);
@@ -366,46 +348,39 @@ export async function fetchEnvironmentCosts(
   const ids = [...new Set([...discovery.keys(), ...list.keys()])];
   if (ids.length === 0) return { environments: [], diag: `no tenants returned — ${notes.join(" | ") || "empty response"}` };
 
-  // 2) One daily series per environment covering the billing period and the last 60 days.
-  //    Many tenants × a long period would be too many requests: then only the last 60 days are
-  //    read per day, and the period total comes from the aggregate endpoint (step 3).
-  const fullFrom = Math.min(W.period[0], W.prev30[0]);
-  const tooMany = ids.length * Math.ceil((W.period[1] - fullFrom) / CHUNK) > MAX_REQUESTS;
-  const from = tooMany ? W.prev30[0] : fullFrom;
-  if (tooMany) notes.push("many tenants: daily detail limited to the last 60 days");
-  const daily = await fetchDaily(getJson, base, token, ids, from, W.period[1], notes);
+  // 2) Official daily totals per tenant (one v2 call each) — these ARE the Account Management numbers.
+  const officialRaw = await pool(ids.map((id) => async () => {
+    try {
+      return await fetchEnvDaily(getJson, v2Base, token, id);
+    } catch (e) {
+      notes.push(`${id.slice(0, 8)} totals failed (${shortError(e)})`);
+      return null;
+    }
+  }));
+  // Same totals for every tenant = the environment filter was ignored (account total) — don't use it.
+  const sums = officialRaw.map((m) => (m ? [...m.values()].reduce((s, x) => s + x, 0) : null));
+  const ignored = ids.length > 1 && sums.every((s) => s !== null && Math.abs(s - (sums[0] as number)) < 0.01);
+  if (ignored) notes.push("totals endpoint ignored environmentIds — using the capability split only");
+  const official = ignored ? officialRaw.map(() => null) : officialRaw;
 
-  // 3) Official period total per environment (aggregate endpoint, same source as the account total).
-  const rawTotals = await pool(ids.map((id) => () => fetchEnvPeriodTotal(getJson, v2Base, token, id, W.period[0])));
-  // If every tenant got the SAME total, the environment filter was ignored (account total) — don't use it.
-  const known = rawTotals.filter((v): v is number => v !== null);
-  const filterIgnored = ids.length > 1 && known.length === ids.length && known.every((v) => Math.abs(v - known[0]) < 0.01);
-  if (filterIgnored) notes.push("aggregate endpoint ignored environmentIds — using the daily series");
-  const officialTotals = filterIgnored ? rawTotals.map(() => null) : rawTotals;
+  // 3) Capability split, last 60 days only.
+  const split = await fetchSplit(getJson, base, token, ids, W.prev30[0], W.period[1], notes);
 
   const perEnv: string[] = [];
   const environments: EnvironmentCost[] = ids.map((id, idx) => {
-    const capabilities = assemble(daily.get(id), W);
-    const dailySum = capabilities.reduce((s, c) => s + c.periodTotal, 0);
-    const src = reconcile(capabilities, officialTotals[idx]);
-    perEnv.push(`${id.slice(0, 8)}: daily ${k(dailySum)} / aggregate ${officialTotals[idx] === null ? "n/a" : k(officialTotals[idx] as number)} → ${src}`);
-    return {
-      environmentId: id,
-      name: list.get(id)?.name,
-      url: list.get(id)?.url,
-      total: capabilities.reduce((s, c) => s + c.periodTotal, 0),
-      capabilities,
-    };
+    const capabilities = assemble(split.get(id), official[idx], W);
+    const total = capabilities.reduce((s, c) => s + c.periodTotal, 0);
+    perEnv.push(`${id.slice(0, 8)}: period ${kfmt(total)} (${!official[idx] ? "split only" : isDaily(official[idx] as Map<string, number>, W.prev30[0]) ? "official daily totals" : "totals not per day, split only"}, ${split.get(id)?.size ?? 0} capabilities)`);
+    return { environmentId: id, name: list.get(id)?.name, url: list.get(id)?.url, total, capabilities };
   });
   environments.sort((a, b) => b.total - a.total);
 
-  const chunks = Math.ceil((W.period[1] - from) / CHUNK);
   const parts = [
     `${environments.length} tenant(s)`,
     list.size ? "names via account-env-read" : "no names (account-env-read not granted)",
-    `${chunks} × 14-day windows per tenant${pageSizeAccepted ? "" : " (default page size)"}`,
     perEnv.join("; "),
   ];
+  if (!pageSizeAccepted) parts.push("default page size");
   if (notes.length) parts.push(`warnings: ${notes.slice(0, 4).join(" | ")}${notes.length > 4 ? ` (+${notes.length - 4})` : ""}`);
   return { environments, diag: parts.join("; ") };
 }
