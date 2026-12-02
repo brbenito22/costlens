@@ -120,7 +120,17 @@ async function fetchChunked(
   const acc = new Map<string, CapTotals>();
   const warns: string[] = [];
   for (let a = from; a < to; a += CHUNK) {
-    const r = await fetchWindow(getJson, base, token, a, Math.min(a + CHUNK, to), envId);
+    const b = Math.min(a + CHUNK, to);
+    let r: { acc: Map<string, CapTotals>; warn: string | null } | null = null;
+    for (let attempt = 0; attempt < 2 && !r; attempt++) {
+      try {
+        r = await fetchWindow(getJson, base, token, a, b, envId);
+      } catch (e) {
+        if (attempt === 1) warns.push(`chunk ${iso(a).slice(0, 10)} failed (${shortError(e)})`);
+        else await new Promise((res) => setTimeout(res, 1500));
+      }
+    }
+    if (!r) continue; // one failing chunk must not zero the whole period
     if (r.warn) warns.push(r.warn);
     for (const [env, caps] of r.acc) {
       const into: CapTotals = acc.get(env) ?? new Map();
@@ -134,6 +144,53 @@ async function fetchChunked(
     }
   }
   return { acc, warn: warns.length ? warns.join("; ") : null };
+}
+
+/**
+ * Official billing-period total of ONE environment from the aggregate cost
+ * endpoint (GET /sub/v2/.../cost?environmentIds=…). This is the same source
+ * that gives the correct whole-account total, so a tenant's total matches
+ * Account Management even when the per-capability v3 windows are incomplete.
+ * https://docs.dynatrace.com/docs/dynatrace-api/account-management-api/dynatrace-platform-subscription-api/cost/get-cost
+ */
+async function fetchEnvPeriodTotal(
+  getJson: GetJson,
+  v2Base: string,
+  token: string,
+  envId: string,
+  from: number,
+): Promise<number | null> {
+  try {
+    const res = (await getJson(`${v2Base}?environmentIds=${encodeURIComponent(envId)}`, token)) as { data?: CostRow[] } | CostRow[];
+    const rows = Array.isArray(res) ? res : res.data ?? [];
+    let total = 0;
+    let n = 0;
+    for (const r of rows) {
+      const v = Number(r.value);
+      const ts = Date.parse(String(r.startTime ?? r.endTime ?? ""));
+      if (!isFinite(v) || (isFinite(ts) && ts < from)) continue;
+      total += v;
+      n++;
+    }
+    return n > 0 ? total : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Makes per-capability period values add up to the official tenant total.
+ * Shares come from the period windows when present, otherwise from the last 30 days.
+ */
+function reconcile(caps: EnvironmentCapabilityCost[], target: number | null): "v2" | "v3" | "v3-scaled" | "v30-shares" {
+  if (target === null) return "v3";
+  const sum = caps.reduce((s, c) => s + c.periodTotal, 0);
+  if (sum > 0 && Math.abs(sum - target) <= target * 0.005) return "v3";
+  const basis = sum > 0 ? (c: EnvironmentCapabilityCost) => c.periodTotal : (c: EnvironmentCapabilityCost) => c.last30;
+  const base = caps.reduce((s, c) => s + basis(c), 0);
+  if (base <= 0) return "v3";
+  for (const c of caps) c.periodTotal = (basis(c) / base) * target;
+  return sum > 0 ? "v3-scaled" : "v30-shares";
 }
 
 /** Optional friendly names + urls (account-env-read). Empty map when not permitted. */
@@ -253,12 +310,17 @@ export async function fetchEnvironmentCosts(
     }),
   );
   const results = await pool(jobs);
+  const v2Base = `${apiBase}/sub/v2/accounts/${accountId}/subscriptions/${subId}/cost`;
+  const officialTotals = await pool(ids.map((id) => () => fetchEnvPeriodTotal(getJson, v2Base, token, id, W.period[0])));
+  const sources: Record<string, number> = {};
 
-  const environments: EnvironmentCost[] = ids.map((id) => {
+  const environments: EnvironmentCost[] = ids.map((id, idx) => {
     const per = {} as Record<keyof Windows, CapTotals | undefined>;
     for (const r of results) if (r.id === id) per[r.w] = r.caps;
     per.last30 = per.last30 ?? discovery.get(id); // fall back to discovery data
     const capabilities = assemble(per);
+    const src = reconcile(capabilities, officialTotals[idx]);
+    sources[src] = (sources[src] ?? 0) + 1;
     return {
       environmentId: id,
       name: list.get(id)?.name,
@@ -273,6 +335,7 @@ export async function fetchEnvironmentCosts(
     `${environments.length} tenant(s)`,
     list.size ? "names via account-env-read" : "no names (account-env-read not granted)",
     `${results.length} window requests`,
+    `period total source: ${Object.entries(sources).map(([k, n]) => `${k}×${n}`).join(", ")}`,
   ];
   if (notes.length) parts.push(`warnings: ${notes.slice(0, 4).join(" | ")}${notes.length > 4 ? ` (+${notes.length - 4})` : ""}`);
   return { environments, diag: parts.join("; ") };
