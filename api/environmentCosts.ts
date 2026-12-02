@@ -277,7 +277,7 @@ function isDaily(official: Map<string, number>, from: number): boolean {
  * split window are distributed by the capability shares of the split window.
  */
 function assemble(split: CapTotals | undefined, official: Map<string, number> | null, W: Windows): EnvironmentCapabilityCost[] {
-  const caps = [...(split ?? new Map()).entries()].map(([key, c]) => ({ key, name: c.name, days: new Map(c.days) }));
+  const caps = [...(split ?? (new Map() as CapTotals)).entries()].map(([key, c]) => ({ key, name: c.name, days: new Map(c.days) }));
   const splitFrom = W.prev30[0];
 
   if (official && isDaily(official, splitFrom)) {
