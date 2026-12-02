@@ -6,6 +6,7 @@ import { KpiCard } from "./KpiCard";
 import { useRateCard } from "../hooks/useRateCard";
 import { useTenant } from "../context/TenantContext";
 import { TILE_INFO } from "../constants/tileInfo";
+import { periodLabels } from "../utils/periods";
 import { useCurrency } from "../context/CurrencyContext";
 import { useLang } from "../context/LanguageContext";
 import { fmtNum, fmtGib, fmtHours } from "../utils/format";
@@ -79,7 +80,7 @@ export const BillingCostSummary: React.FC<BillingCostSummaryProps> = ({
           isLoading={loading}
           error={queryError}
         />
-        <KpiCard label="Monthly projection"  value={projLoading ? "…" : money(monthlyCost)} subLabel="run-rate · based on last 30 days" isLoading={projLoading} error={projError} colorVariant="positive" info={projectionInfoMonthly} />
+        <KpiCard label="Monthly projection"  value={projLoading ? "…" : money(monthlyCost)} subLabel={`pace of ${periodLabels(null).last30}`} isLoading={projLoading} error={projError} colorVariant="positive" info={projectionInfoMonthly} />
         <KpiCard label="Annual projection"   value={projLoading ? "…" : money(annualCost)}  subLabel="run-rate · monthly × 12"          isLoading={projLoading} error={projError} colorVariant="warning"  info={projectionInfoAnnual} />
         <KpiCard label="Total ingest"        value={loading ? "…" : fmtGib(breakdown.totalGib)} subLabel="billed GiB (bytes)" isLoading={loading} error={queryError} info="Data volume billed for this tenant in the billing window (ingest, retain and query capabilities), from Grail billing usage events. A volume, not a cost." />
         <KpiCard label="Priced capabilities" value={loading ? "…" : `${breakdown.matchedCount}/${breakdown.matchedCount + breakdown.unmatchedCount}`} subLabel="matched to rate card" isLoading={loading} error={queryError} info="Capabilities with billing usage in this tenant that have a unit price in the rate card. Unmatched ones have no price, so they appear without an estimated cost." />

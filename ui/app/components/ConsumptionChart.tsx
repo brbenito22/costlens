@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { seriesRange } from "../utils/periods";
 import { Flex } from "@dynatrace/strato-components/layouts";
 import { Text } from "@dynatrace/strato-components/typography";
 import Colors from "@dynatrace/strato-design-tokens/colors";
@@ -178,7 +179,7 @@ export const ConsumptionChart: React.FC<ConsumptionChartProps> = ({
         <Flex flexDirection="column" gap={2}>
           <Text textStyle="base-emphasized">{title}</Text>
           {g && <span style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.15 }}>{fmt(g.total)}</span>}
-          {g && <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>total in the period</Text>}
+          {g && <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>total · {seriesRange(g.pts) ?? "selected period"}</Text>}
         </Flex>
         {g && (
           <Flex gap={6} flexWrap="wrap">

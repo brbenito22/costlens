@@ -36,8 +36,10 @@ type CapTotals = Map<string, { name: string; value: number; days: Map<string, nu
 
 const DAY = 86_400_000;
 const MAX_PAGES = 20;
-const PARALLEL = 4;
-const CHUNK = 30 * DAY;
+const MAX_REQUESTS = 240;
+const PARALLEL = 6;
+/** 7-day requests come back complete; 30-day ones were cut to their first ~13 days. */
+const CHUNK = 7 * DAY;
 
 /** "HTTP 400: …" first — the URL in getJson's message pushed the status out of view. */
 export function shortError(e: unknown): string {
@@ -115,49 +117,6 @@ async function fetchWindow(
     key = next;
   }
   return { acc, warn: null };
-}
-
-/**
- * Long windows are not reliable on this endpoint: a billing period of several
- * months came back LOWER than the same tenant's last 30 days (field report).
- * The period is therefore requested in chunks of at most 30 days and summed —
- * the same window size that returns correct values for "last 30 days".
- */
-async function fetchChunked(
-  getJson: GetJson,
-  base: string,
-  token: string,
-  from: number,
-  to: number,
-  envId?: string,
-): Promise<{ acc: Map<string, CapTotals>; warn: string | null }> {
-  const acc = new Map<string, CapTotals>();
-  const warns: string[] = [];
-  for (let a = from; a < to; a += CHUNK) {
-    const b = Math.min(a + CHUNK, to);
-    let r: { acc: Map<string, CapTotals>; warn: string | null } | null = null;
-    for (let attempt = 0; attempt < 2 && !r; attempt++) {
-      try {
-        r = await fetchWindow(getJson, base, token, a, b, envId);
-      } catch (e) {
-        if (attempt === 1) warns.push(`chunk ${iso(a).slice(0, 10)} failed (${shortError(e)})`);
-        else await new Promise((res) => setTimeout(res, 1500));
-      }
-    }
-    if (!r) continue; // one failing chunk must not zero the whole period
-    if (r.warn) warns.push(r.warn);
-    for (const [env, caps] of r.acc) {
-      const into: CapTotals = acc.get(env) ?? new Map();
-      for (const [k, c] of caps) {
-        const cur = into.get(k) ?? { name: c.name, value: 0, days: new Map<string, number>() };
-        cur.value += c.value;
-        for (const [d, x] of c.days) cur.days.set(d, (cur.days.get(d) ?? 0) + x);
-        into.set(k, cur);
-      }
-      acc.set(env, into);
-    }
-  }
-  return { acc, warn: warns.length ? warns.join("; ") : null };
 }
 
 /**
@@ -252,35 +211,99 @@ interface Windows {
   prevWeek: [number, number];
 }
 
+/** Every window on UTC day boundaries, so all of them are cut from the same daily series. */
 function windows(periodFrom: string | undefined): Windows {
-  const now = Date.now();
-  const today = Math.floor(now / DAY) * DAY;
-  const p = periodFrom ? Date.parse(`${periodFrom.slice(0, 10)}T00:00:00Z`) : now - 30 * DAY;
+  const today = Math.floor(Date.now() / DAY) * DAY;
+  const end = today + DAY; // includes today (partial)
+  const p = periodFrom ? Date.parse(`${periodFrom.slice(0, 10)}T00:00:00Z`) : NaN;
   return {
-    period: [isFinite(p) ? p : now - 30 * DAY, now],
-    last30: [now - 30 * DAY, now],
-    prev30: [now - 60 * DAY, now - 30 * DAY],
+    period: [isFinite(p) ? p : today - 29 * DAY, end],
+    last30: [today - 29 * DAY, end],
+    prev30: [today - 59 * DAY, today - 29 * DAY],
     // Complete UTC days only — a partial "today" would always read as a drop.
     week: [today - 7 * DAY, today],
     prevWeek: [today - 14 * DAY, today - 7 * DAY],
   };
 }
 
-/** Per-capability totals for every window, with daily values only when the API returned day-split rows. */
-function assemble(per: Record<keyof Windows, CapTotals | undefined>): EnvironmentCapabilityCost[] {
-  const keys = new Set<string>();
-  for (const w of Object.values(per)) for (const k of w?.keys() ?? []) keys.add(k);
-  const out: EnvironmentCapabilityCost[] = [];
-  for (const k of keys) {
-    const v = (w: keyof Windows) => per[w]?.get(k)?.value ?? 0;
-    const name = per.period?.get(k)?.name ?? per.last30?.get(k)?.name ?? k;
-    const days = new Map<string, number>();
-    for (const w of [per.prev30, per.last30]) for (const [d, x] of w?.get(k)?.days ?? []) days.set(d, (days.get(d) ?? 0) + x);
-    const daily = days.size >= 7 ? [...days.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([day, value]) => ({ day, value })) : [];
-    out.push({ key: k, name, periodTotal: v("period"), last30: v("last30"), prev30: v("prev30"), week: v("week"), prevWeek: v("prevWeek"), daily });
+/**
+ * Daily cost per environment and capability over [from, to), requested in
+ * 7-day chunks (all environments × chunks share one small worker pool).
+ * A failing chunk is retried once and then reported; it never drops the rest.
+ */
+async function fetchDaily(
+  getJson: GetJson,
+  base: string,
+  token: string,
+  ids: string[],
+  from: number,
+  to: number,
+  notes: string[],
+): Promise<Map<string, CapTotals>> {
+  const chunks: Array<[number, number]> = [];
+  for (let a = from; a < to; a += CHUNK) chunks.push([a, Math.min(a + CHUNK, to)]);
+  const one = async (id: string, a: number, b: number) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const r = await fetchWindow(getJson, base, token, a, b, id);
+        if (r.warn) notes.push(`${id.slice(0, 8)} ${iso(a).slice(0, 10)} ${r.warn}`);
+        return { id, caps: r.acc.get(id) };
+      } catch (e) {
+        if (attempt === 1) notes.push(`${id.slice(0, 8)} ${iso(a).slice(0, 10)} failed (${shortError(e)})`);
+        else await new Promise((res) => setTimeout(res, 1500));
+      }
+    }
+    return { id, caps: undefined as CapTotals | undefined };
+  };
+  const results = await pool(ids.flatMap((id) => chunks.map(([a, b]) => () => one(id, a, b))));
+  const out = new Map<string, CapTotals>();
+  for (const { id, caps } of results) {
+    const into: CapTotals = out.get(id) ?? new Map();
+    for (const [k, c] of caps ?? []) {
+      const cur = into.get(k) ?? { name: c.name, value: 0, days: new Map<string, number>() };
+      cur.value += c.value;
+      for (const [d, x] of c.days) cur.days.set(d, (cur.days.get(d) ?? 0) + x);
+      into.set(k, cur);
+    }
+    out.set(id, into);
   }
-  return out.sort((a, b) => b.periodTotal - a.periodTotal);
+  return out;
 }
+
+/** Sum of the days inside [from, to). */
+function sumDays(days: Map<string, number>, [from, to]: [number, number]): number {
+  let s = 0;
+  for (const [d, x] of days) {
+    const t = Date.parse(`${d}T00:00:00Z`);
+    if (t >= from && t < to) s += x;
+  }
+  return s;
+}
+
+/** Per-capability totals for every window, all cut from the same daily series. */
+function assemble(caps: CapTotals | undefined, W: Windows): EnvironmentCapabilityCost[] {
+  const out: EnvironmentCapabilityCost[] = [];
+  const dailyFrom = W.prev30[0];
+  for (const [key, c] of caps ?? []) {
+    const daily = [...c.days.entries()]
+      .filter(([d]) => Date.parse(`${d}T00:00:00Z`) >= dailyFrom)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([day, value]) => ({ day, value }));
+    out.push({
+      key,
+      name: c.name,
+      periodTotal: sumDays(c.days, W.period),
+      last30: sumDays(c.days, W.last30),
+      prev30: sumDays(c.days, W.prev30),
+      week: sumDays(c.days, W.week),
+      prevWeek: sumDays(c.days, W.prevWeek),
+      daily,
+    });
+  }
+  return out.filter((c) => c.periodTotal || c.last30 || c.prev30).sort((a, b) => b.periodTotal - a.periodTotal);
+}
+
+const k = (v: number) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0));
 
 export async function fetchEnvironmentCosts(
   getJson: GetJson,
@@ -291,50 +314,44 @@ export async function fetchEnvironmentCosts(
   periodFrom: string | undefined,
 ): Promise<{ environments: EnvironmentCost[]; diag: string }> {
   const base = `${apiBase}/sub/v3/accounts/${accountId}/subscriptions/${subId}/environments/cost`;
+  const v2Base = `${apiBase}/sub/v2/accounts/${accountId}/subscriptions/${subId}/cost`;
   const W = windows(periodFrom);
   const notes: string[] = [];
 
-  // 1) Discover environment ids: environment list (optional scope) + one last-30-days call.
+  // 1) Environment ids: environment list (optional scope) + one short discovery call.
   const list = await fetchEnvList(getJson, apiBase, accountId, token);
   let discovery = new Map<string, CapTotals>();
   try {
-    const d = await fetchWindow(getJson, base, token, W.last30[0], W.last30[1]);
-    discovery = d.acc;
-    if (d.warn) notes.push(`discovery ${d.warn}`);
+    discovery = (await fetchWindow(getJson, base, token, W.week[0], W.week[1])).acc;
   } catch (e) {
     notes.push(`discovery failed (${shortError(e)})`);
   }
   const ids = [...new Set([...discovery.keys(), ...list.keys()])];
   if (ids.length === 0) return { environments: [], diag: `no tenants returned — ${notes.join(" | ") || "empty response"}` };
 
-  // 2) Every window, per environment (small single-page responses).
-  const names = Object.keys(W) as Array<keyof Windows>;
-  const jobs = ids.flatMap((id) =>
-    names.map((w) => async () => {
-      try {
-        const r = w === "period"
-          ? await fetchChunked(getJson, base, token, W.period[0], W.period[1], id)
-          : await fetchWindow(getJson, base, token, W[w][0], W[w][1], id);
-        if (r.warn) notes.push(`${w}/${id.slice(0, 8)} ${r.warn}`);
-        return { id, w, caps: r.acc.get(id) };
-      } catch (e) {
-        notes.push(`${w}/${id.slice(0, 8)} failed (${shortError(e)})`);
-        return { id, w, caps: undefined as CapTotals | undefined };
-      }
-    }),
-  );
-  const results = await pool(jobs);
-  const v2Base = `${apiBase}/sub/v2/accounts/${accountId}/subscriptions/${subId}/cost`;
-  const officialTotals = await pool(ids.map((id) => () => fetchEnvPeriodTotal(getJson, v2Base, token, id, W.period[0])));
-  const sources: Record<string, number> = {};
+  // 2) One daily series per environment covering the billing period and the last 60 days.
+  //    Many tenants × a long period would be too many requests: then only the last 60 days are
+  //    read per day, and the period total comes from the aggregate endpoint (step 3).
+  const fullFrom = Math.min(W.period[0], W.prev30[0]);
+  const tooMany = ids.length * Math.ceil((W.period[1] - fullFrom) / CHUNK) > MAX_REQUESTS;
+  const from = tooMany ? W.prev30[0] : fullFrom;
+  if (tooMany) notes.push("many tenants: daily detail limited to the last 60 days");
+  const daily = await fetchDaily(getJson, base, token, ids, from, W.period[1], notes);
 
+  // 3) Official period total per environment (aggregate endpoint, same source as the account total).
+  const rawTotals = await pool(ids.map((id) => () => fetchEnvPeriodTotal(getJson, v2Base, token, id, W.period[0])));
+  // If every tenant got the SAME total, the environment filter was ignored (account total) — don't use it.
+  const known = rawTotals.filter((v): v is number => v !== null);
+  const filterIgnored = ids.length > 1 && known.length === ids.length && known.every((v) => Math.abs(v - known[0]) < 0.01);
+  if (filterIgnored) notes.push("aggregate endpoint ignored environmentIds — using the daily series");
+  const officialTotals = filterIgnored ? rawTotals.map(() => null) : rawTotals;
+
+  const perEnv: string[] = [];
   const environments: EnvironmentCost[] = ids.map((id, idx) => {
-    const per = {} as Record<keyof Windows, CapTotals | undefined>;
-    for (const r of results) if (r.id === id) per[r.w] = r.caps;
-    per.last30 = per.last30 ?? discovery.get(id); // fall back to discovery data
-    const capabilities = assemble(per);
+    const capabilities = assemble(daily.get(id), W);
+    const dailySum = capabilities.reduce((s, c) => s + c.periodTotal, 0);
     const src = reconcile(capabilities, officialTotals[idx]);
-    sources[src] = (sources[src] ?? 0) + 1;
+    perEnv.push(`${id.slice(0, 8)}: daily ${k(dailySum)} / aggregate ${officialTotals[idx] === null ? "n/a" : k(officialTotals[idx] as number)} → ${src}`);
     return {
       environmentId: id,
       name: list.get(id)?.name,
@@ -345,11 +362,12 @@ export async function fetchEnvironmentCosts(
   });
   environments.sort((a, b) => b.total - a.total);
 
+  const chunks = Math.ceil((W.period[1] - from) / CHUNK);
   const parts = [
     `${environments.length} tenant(s)`,
     list.size ? "names via account-env-read" : "no names (account-env-read not granted)",
-    `${results.length} window requests`,
-    `period total source: ${Object.entries(sources).map(([k, n]) => `${k}×${n}`).join(", ")}`,
+    `${chunks} × 7-day requests per tenant`,
+    perEnv.join("; "),
   ];
   if (notes.length) parts.push(`warnings: ${notes.slice(0, 4).join(" | ")}${notes.length > 4 ? ` (+${notes.length - 4})` : ""}`);
   return { environments, diag: parts.join("; ") };

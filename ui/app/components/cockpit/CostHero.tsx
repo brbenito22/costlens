@@ -12,6 +12,7 @@ import type { CostSignal } from "../../utils/costSignals";
 import { Sparkline } from "./Sparkline";
 import { useTenant } from "../../context/TenantContext";
 import { TILE_INFO } from "../../constants/tileInfo";
+import { periodLabels } from "../../utils/periods";
 import { CARD_RADIUS, SEVERITY_STYLE } from "./theme";
 
 interface TileProps {
@@ -71,7 +72,8 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
   const { t } = useLang();
   const loading = model.isLoading;
   const tenant = useTenant();
-  const period = model.aligned ? `billing period since ${model.periodFrom ?? ""}` : model.isLoading ? "billing period" : "last 30 days";
+  const P = periodLabels(model.periodFrom);
+  const period = model.aligned ? `billing period · ${P.period}` : model.isLoading ? "billing period" : `last 30 days · ${P.last30}`;
   const top = model.rows[0];
   const deltaColor =
     model.deltaPct === null ? Colors.Text.Neutral.Subdued
@@ -96,14 +98,14 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
       </Tile>
 
       <Tile
-        label={t("cockpit.kpi.trend")}
+        label="Last 30 days vs previous 30"
         accent={deltaColor}
         loading={loading}
         value={<span style={{ color: deltaColor }}>{fmtDelta(model.deltaPct)}</span>}
         info={TILE_INFO.trend}
         sub={
           model.cost30 !== null && model.prev30 !== null
-            ? t("cockpit.kpi.trend.sub", { cur: money(model.cost30), prev: money(model.prev30) })
+            ? <>{`Now ${money(model.cost30)} · ${P.last30}`}<br />{`Before ${money(model.prev30)} · ${P.prev30}`}</>
             : "—"
         }
       />
@@ -114,7 +116,7 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
         loading={loading}
         value={model.monthly !== null ? money(model.monthly) : "—"}
         info={TILE_INFO.forecast}
-        sub={model.runRate30 !== null ? t("cockpit.kpi.forecast.sub", { rr: money(model.runRate30) }) : undefined}
+        sub={<>{`Pace of ${P.last30}`}<br />{model.runRate30 !== null ? `Last 7 days (${P.week}): ${money(model.runRate30)}/month` : ""}</>}
       />
 
       <Tile
@@ -123,7 +125,7 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
         loading={loading}
         value={top ? `${top.share.toFixed(0)}%` : "—"}
         info={TILE_INFO.top}
-        sub={top ? `${top.capability} · ${money(top.cost)}` : undefined}
+        sub={top ? <>{top.capability}<br />{`${money(top.cost)} · ${P.period}`}</> : undefined}
       />
 
       <div

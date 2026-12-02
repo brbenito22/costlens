@@ -9,6 +9,7 @@ import { CapabilityDetailSheet } from "../../pages/CapabilityDetailSheet";
 import { chartColor } from "../../constants/palette";
 import { Tile } from "./CostHero";
 import { TILE_INFO } from "../../constants/tileInfo";
+import { periodLabels } from "../../utils/periods";
 import { Sparkline } from "./Sparkline";
 import { SignalsPanel } from "./SignalsPanel";
 import { CapabilityRanking } from "./CapabilityRanking";
@@ -66,6 +67,7 @@ export const DomainCostSummary: React.FC<DomainCostSummaryProps> = ({ include, a
   );
 
   const top = scoped.rows[0];
+  const P = periodLabels(model.periodFrom);
   const loading = model.isLoading;
   const deltaColor =
     scoped.deltaPct === null ? Colors.Text.Neutral.Subdued
@@ -87,17 +89,17 @@ export const DomainCostSummary: React.FC<DomainCostSummaryProps> = ({ include, a
           loading={loading}
           value={money(scoped.cost)}
           info={TILE_INFO.areaSpend}
-          sub={`${scoped.shareOfBill.toFixed(scoped.shareOfBill < 1 ? 1 : 0)}% of this tenant's spend · ${model.aligned ? "billing period" : "last 30 days"}`}
+          sub={`${scoped.shareOfBill.toFixed(scoped.shareOfBill < 1 ? 1 : 0)}% of this tenant's spend · ${model.aligned ? P.period : P.last30}`}
         >
           <Sparkline values={scoped.series} color={Colors.Border.Primary.Accent} width={200} height={28} />
         </Tile>
         <Tile
-          label="Trend vs previous 30d"
+          label="Last 30 days vs previous 30"
           accent={deltaColor}
           loading={loading}
           value={<span style={{ color: deltaColor }}>{fmtDelta(scoped.deltaPct)}</span>}
           info={TILE_INFO.trend}
-          sub={scoped.cost30 !== null && scoped.prev30 !== null ? `${money(scoped.cost30)} now · ${money(scoped.prev30)} before` : "—"}
+          sub={scoped.cost30 !== null && scoped.prev30 !== null ? <>{`Now ${money(scoped.cost30)} · ${P.last30}`}<br />{`Before ${money(scoped.prev30)} · ${P.prev30}`}</> : "—"}
         />
         <Tile
           label="Biggest cost driver"
@@ -105,7 +107,7 @@ export const DomainCostSummary: React.FC<DomainCostSummaryProps> = ({ include, a
           loading={loading}
           value={top ? `${top.share.toFixed(0)}%` : "—"}
           info={TILE_INFO.top}
-          sub={top ? `${top.capability} · ${money(top.cost)}` : undefined}
+          sub={top ? <>{top.capability}<br />{`${money(top.cost)} · ${model.aligned ? P.period : P.last30}`}</> : undefined}
         />
         <Tile
           label="Signals"
