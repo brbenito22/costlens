@@ -23,7 +23,7 @@ export function periodLabels(periodFrom: string | null | undefined): PeriodLabel
   const today = Math.floor(Date.now() / DAY) * DAY;
   const p = periodFrom ? Date.parse(`${periodFrom.slice(0, 10)}T00:00:00Z`) : NaN;
   return {
-    period: isFinite(p) ? `${fmtDay(p)} → today` : `${fmtDay(today - 29 * DAY)} → today`,
+    period: isFinite(p) ? `${fmtDay(p)} → today` : `${fmtDay(today - 30 * DAY)} → ${fmtDay(today - DAY)}`,
     last30: `${fmtDay(today - 30 * DAY)} → ${fmtDay(today - DAY)}`,
     prev30: `${fmtDay(today - 60 * DAY)} → ${fmtDay(today - 31 * DAY)}`,
     week: `${fmtDay(today - 7 * DAY)} → ${fmtDay(today - DAY)}`,

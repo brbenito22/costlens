@@ -13,7 +13,8 @@ Built with React + the Dynatrace **Strato** design system. English UI. Open sour
 
 ## What it does
 
-- **One number, one window.** Every tab uses the Account Management billing period (or the last 30 days when the account rate card is not configured). There is no timeframe picker, so values never drift from the official Cost & Usage view.
+- **Same numbers as Account Management.** With the account rate card configured, costs are the official values of the Platform Subscription API — per tenant and for the whole account — for the billing period, the last 30 complete days ("Last 0-30 days") and the 30 before.
+- **One window, dates on every number.** Every tab uses the Account Management billing period (or the last 30 days without the account rate card). There is no timeframe picker, and each tile states the days it covers (e.g. *10 Feb → today*, *Now … · 2 Nov → 1 Dec*). The *i* on each tile explains what the number is and how it is calculated.
 - **Follow the money.** An animated flow (Sankey) from the total bill → business area → capability. Band width = cost; flow speed = growth.
 - **Automatic signals.** Growth vs the previous 30 days, new charges, daily spikes, concentration and spend acceleration — each one clickable down to the capability.
 - **Up or down, at a glance.** Week-over-week (complete days) and 30-days-over-30-days comparison per capability, with day-by-day bars.
@@ -26,10 +27,10 @@ Built with React + the Dynatrace **Strato** design system. English UI. Open sour
 
 | Tab | What you see |
 |-----|--------------|
-| **Cost Cockpit** | Total spend, trend vs previous 30d, monthly forecast + 7-day run-rate, biggest cost driver, signals, the money-flow diagram and a searchable capability ranking |
+| **Cost Cockpit** | Tenant spend in the billing period, last 30 days vs the previous 30, monthly forecast + 7-day pace, biggest cost driver, signals, the money-flow diagram and a searchable capability ranking |
 | **Infra & Cloud** | Area spend and capabilities (Full-Stack, Infrastructure, Kubernetes, Metrics…), then on demand: hosts, Kubernetes and cloud providers (AWS / Azure / GCP) |
 | **Observability & Apps** | Two areas in one tab — *Observability data* (logs, traces, events, bizevents) and *Digital experience & platform* (RUM, Synthetic, AppEngine, automations) — selected by their spend cards |
-| **Billing** | Estimated cost, projections, budget vs commitment, cost over time, **what went up / what went down** (week or 30d), price × quantity table with CSV |
+| **Billing** | Tenant cost and whole-account cost, projections, budget vs commitment, official daily cost, **what went up / what went down** (week or 30d), price × quantity table with CSV. The only tab that offers *Whole account* |
 | **Cost Allocation** | Coverage, allocated vs unassigned, and cost per **cost center** / **product** from the `dt.cost.*` tags |
 | **Query Cost** | Grail query spend by dashboard, user and app, query-size signals and recoverable waste from repeated queries |
 
@@ -39,7 +40,7 @@ Built with React + the Dynatrace **Strato** design system. English UI. Open sour
 
 ### Cost Cockpit — *how much, what changed, where it goes*
 ![Cost Cockpit](docs/screenshots/cockpit.jpg)
-Five consolidated numbers and the signal counter. Click the counter to jump to the findings.
+Five consolidated numbers for the selected tenant, each with its dates, and the signal counter. Click the counter to jump to the findings.
 
 ![Follow the money](docs/screenshots/cockpit-flow.jpg)
 Total → area → capability. Hover to isolate a path, click to open the capability. Capabilities under 1% are grouped per area so the diagram stays readable.
@@ -85,7 +86,17 @@ client with **one permission**:
 3. In CostLens → **Billing → Configure rate card** → *Account Rate Card* → paste the three values. Leave the other fields as they are.
 4. If prices don't change, allow outbound calls to `sso.dynatrace.com` and `api.dynatrace.com` in **Settings → General → External requests**.
 
-**Accounts with several tenants.** When the account has more than one environment, a **Tenant** selector appears at the top. It opens on the tenant the app runs in, and every value on Cockpit, Infra & Cloud, Observability & Apps, Cost Allocation and Query Cost is for the selected tenant only. *Whole account* (every tenant summed, like Account Management) is offered only on the **Billing** tab, so the account total never mixes with a tenant value. Each cost tile has an *i* that explains what the number is and how it is calculated. Other tenants and the whole account use the official per-environment cost (`/sub/v3/.../environments/cost`, same `account-uac-read` permission); hosts, ingestion and query detail come from Grail and are available for the tenant the app runs in. Optionally add `account-env-read` to the client to show tenant names instead of IDs.
+**Accounts with several tenants.** When the account has more than one environment, a **Tenant** selector appears at the top. It opens on the tenant the app runs in, and every value on Cockpit, Infra & Cloud, Observability & Apps, Cost Allocation and Query Cost is for the selected tenant only. *Whole account* (every tenant summed, like Account Management) is offered only on the **Billing** tab, so the account total never mixes with a tenant value. Each cost tile has an *i* that explains what the number is and how it is calculated. Optionally add `account-env-read` to the client to show tenant names instead of IDs.
+
+How the per-tenant numbers are built (same `account-uac-read` permission):
+
+| Number | Source |
+|--------|--------|
+| Tenant totals (billing period, last 30 / previous 30 days, weeks) | `GET /sub/v2/.../cost?environmentIds=<tenant>` — one call per tenant, rows per day; the same source as the whole-account total, so it matches Account Management |
+| Split by capability | `GET /sub/v3/.../environments/cost` for the last 60 days, each day scaled to that day's official total (older days by the capabilities' shares) |
+| Hosts, ingestion, query detail | This tenant's Grail (`dt.system.events`, entities) — available for the tenant the app runs in |
+
+The Account Management API rate-limits (HTTP 429): calls are retried with backoff inside a fixed time budget, and **Billing → Diagnostics** shows, per tenant, where each number came from and any call that failed.
 
 An AppEngine function exchanges the client credentials for a token, reads the rate card and the
 per-capability official cost from the Account Management / Subscription APIs, and returns only
@@ -116,7 +127,7 @@ read. Two ways to get it:
 ```
         ┌───────────────────────────────────────────────┐
         │              CostLens — UI                     │
-        │           React + Strato · 8 tabs              │
+        │           React + Strato · 6 tabs              │
         └───────────────┬───────────────────┬───────────┘
                         │                   │
         DQL → Grail     │                   │   App Function (OAuth client-credentials)
