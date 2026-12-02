@@ -99,7 +99,25 @@ async function fetchNames(getJson: GetJson, apiBase: string, accountId: string, 
   return names;
 }
 
-/** Pages through /environments/cost for one window into the accumulator. */
+/** "HTTP 400: …" first — the URL in getJson's message pushed the status out of view. */
+export function shortError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  const m = /HTTP (\d{3})\s*:?\s*([\s\S]*)$/.exec(msg);
+  return (m ? `HTTP ${m[1]}: ${m[2]}` : msg).replace(/\s+/g, " ").slice(0, 220);
+}
+
+const PAGE_SIZE = 500;
+
+type Page = { data?: Array<{ environmentId?: string; cost?: CostRow[] }>; nextPageKey?: string };
+
+/**
+ * Pages through /environments/cost for one window into the accumulator.
+ * Large pages keep the number of requests low. The page-key request is tried
+ * in three documented-compatible shapes (key alone, key + page-size, key +
+ * the original window), because some accounts reject the bare key. If a later
+ * page still fails, the tenants already received are KEPT and the error is
+ * returned for the diagnostics — a partial list beats no selector at all.
+ */
 async function pullCosts(
   getJson: GetJson,
   base: string,
@@ -107,19 +125,40 @@ async function pullCosts(
   endTime: string,
   token: string,
   acc: Map<string, Map<string, { key: string; name: string; byDay: Map<string, number> }>>,
-): Promise<void> {
-  let pageKey: string | undefined;
-  for (let i = 0; i < MAX_PAGES; i++) {
-    const url = pageKey
-      ? `${base}?page-key=${encodeURIComponent(pageKey)}`
-      : `${base}?startTime=${encodeURIComponent(startTime)}&endTime=${encodeURIComponent(endTime)}`;
-    const res = (await getJson(url, token)) as { data?: Array<{ environmentId?: string; cost?: CostRow[] }>; nextPageKey?: string };
-    for (const env of res.data ?? []) {
-      if (env.environmentId) addRows(acc, env.environmentId, env.cost ?? []);
-    }
-    pageKey = res.nextPageKey ?? undefined;
-    if (!pageKey) break;
+): Promise<string | null> {
+  const window = `startTime=${encodeURIComponent(startTime)}&endTime=${encodeURIComponent(endTime)}`;
+  const add = (res: Page) => {
+    for (const env of res.data ?? []) if (env.environmentId) addRows(acc, env.environmentId, env.cost ?? []);
+    return res.nextPageKey ?? undefined;
+  };
+  // First page: throws on failure (the caller then tries a shorter window).
+  // Large first page; if page-size is not accepted, retry with the API default.
+  let first: Page;
+  try {
+    first = (await getJson(`${base}?${window}&page-size=${PAGE_SIZE}`, token)) as Page;
+  } catch {
+    first = (await getJson(`${base}?${window}`, token)) as Page;
   }
+  let pageKey = add(first);
+  for (let i = 1; i < MAX_PAGES && pageKey; i++) {
+    const k = encodeURIComponent(pageKey);
+    const variants = [`${base}?page-key=${k}`, `${base}?page-key=${k}&page-size=${PAGE_SIZE}`, `${base}?${window}&page-key=${k}`];
+    let next: string | undefined;
+    let lastErr: unknown = null;
+    let ok = false;
+    for (const url of variants) {
+      try {
+        next = add((await getJson(url, token)) as Page);
+        ok = true;
+        break;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    if (!ok) return `page ${i + 1} failed (${shortError(lastErr)}); kept ${acc.size} tenant(s) from earlier pages`;
+    pageKey = next;
+  }
+  return null;
 }
 
 export async function fetchEnvironmentCosts(
@@ -146,11 +185,12 @@ export async function fetchEnvironmentCosts(
   let fetched = false;
   for (const from of windows) {
     try {
-      await pullCosts(getJson, `${apiBase}/sub/v3/accounts/${accountId}/subscriptions/${subId}/environments/cost`, from, endTime, token, acc);
+      const warn = await pullCosts(getJson, `${apiBase}/sub/v3/accounts/${accountId}/subscriptions/${subId}/environments/cost`, from, endTime, token, acc);
+      if (warn) errors.push(`${from.slice(0, 10)}: ${warn}`);
       fetched = true;
       break;
     } catch (e) {
-      errors.push(`${from.slice(0, 10)}: ${(e instanceof Error ? e.message : String(e)).slice(0, 180)}`);
+      errors.push(`${from.slice(0, 10)}: ${shortError(e)}`);
       acc.clear();
     }
   }
@@ -175,6 +215,6 @@ export async function fetchEnvironmentCosts(
   environments.sort((a, b) => b.total - a.total);
   const parts = [`${environments.length} tenant(s)`, names.size ? "names via account-env-read" : "no names (account-env-read not granted)"];
   if (!fetched) parts.push(`cost unavailable: ${errors.join(" | ")}`);
-  else if (errors.length) parts.push(`full window rejected, using 60 days: ${errors[0]}`);
+  else if (errors.length) parts.push(`warnings: ${errors.join(" | ")}`);
   return { environments, diag: parts.join("; ") };
 }
