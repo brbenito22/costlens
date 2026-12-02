@@ -27,6 +27,10 @@ interface TenantState {
   /** Official cost of the selected tenant(s), or null when the selection is the current tenant without split data. */
   selectedEnvironments: EnvironmentCost[];
   scopeLabel: string;
+  /** Short name of the selected tenant (no "(this tenant)" suffix). */
+  tenantName: string;
+  /** True on the Billing tab — the only place the whole-account total is offered. */
+  accountAllowed: boolean;
 }
 
 const TenantContext = createContext<TenantState | null>(null);
@@ -47,7 +51,7 @@ const shortId = (id: string) => (id.length > 12 ? `${id.slice(0, 8)}…` : id);
  * in the account, the user can pick another tenant or the whole account —
  * those views use the official Account Management cost per environment.
  */
-export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const TenantProvider: React.FC<{ children: React.ReactNode; allowAccount?: boolean }> = ({ children, allowAccount = false }) => {
   const { environmentCosts } = useRateCard();
   const rawEnvId = useMemo(currentId, []);
   // The cost API's environmentId should equal the tenant id; fall back to the
@@ -69,7 +73,10 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       total: e.total,
       isCurrent: e.environmentId === currentEnvId,
     }));
-    const effective = multiTenant ? scope : currentEnvId || ACCOUNT_SCOPE;
+    // Whole account is offered on the Billing tab only; elsewhere every number is ONE tenant.
+    const fallback = options.find((o) => o.isCurrent)?.id ?? options[0]?.id ?? (currentEnvId || ACCOUNT_SCOPE);
+    const wanted = scope === ACCOUNT_SCOPE && !allowAccount ? fallback : scope;
+    const effective = multiTenant ? wanted : currentEnvId || ACCOUNT_SCOPE;
     const isCurrent = !multiTenant || effective === currentEnvId;
     // Single-tenant account: the only slice IS this tenant, whatever its id looks like.
     const selectedEnvironments = !multiTenant || effective === ACCOUNT_SCOPE
@@ -79,8 +86,10 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       effective === ACCOUNT_SCOPE
         ? `Whole account (${environmentCosts.length} tenants)`
         : options.find((o) => o.id === effective)?.label ?? "This tenant";
-    return { scope: effective, setScope, currentEnvId, multiTenant, isCurrent, options, selectedEnvironments, scopeLabel };
-  }, [environmentCosts, currentEnvId, scope]);
+    const env = environmentCosts.find((e) => e.environmentId === (effective === ACCOUNT_SCOPE ? "" : effective));
+    const tenantName = env?.name ?? (effective === ACCOUNT_SCOPE ? "Whole account" : effective && effective !== ACCOUNT_SCOPE ? shortId(effective) : "This tenant");
+    return { scope: effective, setScope, currentEnvId, multiTenant, isCurrent, options, selectedEnvironments, scopeLabel, tenantName, accountAllowed: allowAccount };
+  }, [environmentCosts, currentEnvId, scope, allowAccount]);
 
   return <TenantContext.Provider value={value}>{children}</TenantContext.Provider>;
 };

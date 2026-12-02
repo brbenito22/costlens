@@ -10,6 +10,8 @@ import { chartColor } from "../../constants/palette";
 import type { CostModel } from "../../hooks/useCostModel";
 import type { CostSignal } from "../../utils/costSignals";
 import { Sparkline } from "./Sparkline";
+import { useTenant } from "../../context/TenantContext";
+import { TILE_INFO } from "../../constants/tileInfo";
 import { CARD_RADIUS, SEVERITY_STYLE } from "./theme";
 
 interface TileProps {
@@ -68,6 +70,8 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
   const { money } = useCurrency();
   const { t } = useLang();
   const loading = model.isLoading;
+  const tenant = useTenant();
+  const period = model.aligned ? `billing period since ${model.periodFrom ?? ""}` : model.isLoading ? "billing period" : "last 30 days";
   const top = model.rows[0];
   const deltaColor =
     model.deltaPct === null ? Colors.Text.Neutral.Subdued
@@ -81,12 +85,12 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
   return (
     <Grid gridTemplateColumns="repeat(auto-fit, minmax(230px, 1fr))" gap={16}>
       <Tile
-        label={t("cockpit.kpi.total")}
+        label={tenant.scope === "account" ? "Account spend" : "Tenant spend"}
         accent={Colors.Border.Primary.Accent}
         loading={loading}
         value={money(model.total)}
-        info={t("cockpit.kpi.total.info")}
-        sub={model.aligned ? t("cockpit.kpi.total.subAligned", { from: model.periodFrom ?? "" }) : model.isLoading ? "Billing period" : t("cockpit.kpi.total.sub30")}
+        info={tenant.scope === "account" ? TILE_INFO.accountSpend : TILE_INFO.spend}
+        sub={`${tenant.tenantName} · ${period}`}
       >
         <Sparkline values={model.totalSeries.map((p) => p.cost)} color={Colors.Border.Primary.Accent} width={220} height={30} />
       </Tile>
@@ -96,7 +100,7 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
         accent={deltaColor}
         loading={loading}
         value={<span style={{ color: deltaColor }}>{fmtDelta(model.deltaPct)}</span>}
-        info={t("cockpit.kpi.trend.info")}
+        info={TILE_INFO.trend}
         sub={
           model.cost30 !== null && model.prev30 !== null
             ? t("cockpit.kpi.trend.sub", { cur: money(model.cost30), prev: money(model.prev30) })
@@ -109,7 +113,7 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
         accent={chartColor(3)}
         loading={loading}
         value={model.monthly !== null ? money(model.monthly) : "—"}
-        info={t("cockpit.kpi.forecast.info")}
+        info={TILE_INFO.forecast}
         sub={model.runRate30 !== null ? t("cockpit.kpi.forecast.sub", { rr: money(model.runRate30) }) : undefined}
       />
 
@@ -118,7 +122,7 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
         accent={chartColor(0)}
         loading={loading}
         value={top ? `${top.share.toFixed(0)}%` : "—"}
-        info={t("cockpit.kpi.top.info")}
+        info={TILE_INFO.top}
         sub={top ? `${top.capability} · ${money(top.cost)}` : undefined}
       />
 
@@ -133,6 +137,7 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
         <div style={{ flex: 1, display: "flex", flexDirection: "column" }}>
           <Tile
             label={t("cockpit.kpi.signals")}
+            info={TILE_INFO.signals}
             accent={alertAccent}
             loading={loading}
             value={

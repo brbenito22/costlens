@@ -83,7 +83,7 @@ export const App: React.FC = () => {
     <CurrencyProvider>
     <CurrencySync />
     <GlobalStyles />
-    <TenantProvider>
+    <TenantProvider allowAccount={activeKey === "billing"}>
     <Page>
       {/* ── App Header ── */}
       <Page.Header>

@@ -8,6 +8,7 @@ import { buildSignals, SEVERITY_RANK } from "../../utils/costSignals";
 import { CapabilityDetailSheet } from "../../pages/CapabilityDetailSheet";
 import { chartColor } from "../../constants/palette";
 import { Tile } from "./CostHero";
+import { TILE_INFO } from "../../constants/tileInfo";
 import { Sparkline } from "./Sparkline";
 import { SignalsPanel } from "./SignalsPanel";
 import { CapabilityRanking } from "./CapabilityRanking";
@@ -85,7 +86,8 @@ export const DomainCostSummary: React.FC<DomainCostSummaryProps> = ({ include, a
           accent={Colors.Border.Primary.Accent}
           loading={loading}
           value={money(scoped.cost)}
-          sub={`${scoped.shareOfBill.toFixed(scoped.shareOfBill < 1 ? 1 : 0)}% of the total bill · ${model.aligned ? "billing period" : "last 30 days"}`}
+          info={TILE_INFO.areaSpend}
+          sub={`${scoped.shareOfBill.toFixed(scoped.shareOfBill < 1 ? 1 : 0)}% of this tenant's spend · ${model.aligned ? "billing period" : "last 30 days"}`}
         >
           <Sparkline values={scoped.series} color={Colors.Border.Primary.Accent} width={200} height={28} />
         </Tile>
@@ -94,6 +96,7 @@ export const DomainCostSummary: React.FC<DomainCostSummaryProps> = ({ include, a
           accent={deltaColor}
           loading={loading}
           value={<span style={{ color: deltaColor }}>{fmtDelta(scoped.deltaPct)}</span>}
+          info={TILE_INFO.trend}
           sub={scoped.cost30 !== null && scoped.prev30 !== null ? `${money(scoped.cost30)} now · ${money(scoped.prev30)} before` : "—"}
         />
         <Tile
@@ -101,6 +104,7 @@ export const DomainCostSummary: React.FC<DomainCostSummaryProps> = ({ include, a
           accent={chartColor(0)}
           loading={loading}
           value={top ? `${top.share.toFixed(0)}%` : "—"}
+          info={TILE_INFO.top}
           sub={top ? `${top.capability} · ${money(top.cost)}` : undefined}
         />
         <Tile
@@ -108,6 +112,7 @@ export const DomainCostSummary: React.FC<DomainCostSummaryProps> = ({ include, a
           accent={worst === 0 ? SEVERITY_STYLE.critical.border : worst === 1 ? SEVERITY_STYLE.warning.border : SEVERITY_STYLE.positive.border}
           loading={loading}
           value={attention}
+          info={TILE_INFO.signals}
           sub={attention ? "capabilities need attention" : "nothing unusual in this area"}
         />
       </Grid>

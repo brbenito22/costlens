@@ -46,10 +46,11 @@ export const TenantSelector: React.FC = () => {
   }
 
   const accountTotal = t.options.reduce((s, o) => s + o.total, 0);
+  const billing = t.accountAllowed;
   return (
     <Flex alignItems="center" gap={12} flexWrap="wrap" style={{ padding: "16px 24px 0", maxWidth: 1480 }}>
       <Text textStyle="small-emphasized" style={{ color: Colors.Text.Neutral.Subdued, textTransform: "uppercase", letterSpacing: "0.06em" }}>
-        Scope
+        {billing ? "Scope" : "Tenant"}
       </Text>
       <select
         aria-label="Account or tenant"
@@ -68,14 +69,19 @@ export const TenantSelector: React.FC = () => {
           appearance: "auto",
         }}
       >
-        <option value={ACCOUNT_SCOPE}>Whole account · {t.options.length} tenants · {money(accountTotal)}</option>
+        {billing && <option value={ACCOUNT_SCOPE}>Whole account · {t.options.length} tenants · {money(accountTotal)}</option>}
         {t.options.map((o) => (
           <option key={o.id} value={o.id}>
-            {o.label} · {money(o.total)}
+            {billing ? `${o.label} · ${money(o.total)}` : o.label}
           </option>
         ))}
       </select>
-      {!t.isCurrent && (
+      {!billing && (
+        <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>
+          Every value on this page is for the selected tenant only. The whole-account total is on the Billing tab.
+        </Text>
+      )}
+      {!t.isCurrent && billing && (
         <span
           style={{
             fontSize: 12,

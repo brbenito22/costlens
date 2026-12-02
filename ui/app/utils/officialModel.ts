@@ -106,7 +106,13 @@ export function buildOfficialModel(envs: EnvironmentCost[], grail?: Map<string, 
     .map(([day, cost]) => ({ timestamp: Date.parse(`${day}T00:00:00Z`), cost, quantity: 0 }));
   const todayStart = Math.floor(Date.now() / DAY) * DAY;
   const last7 = totalSeries.filter((p) => p.timestamp >= todayStart - 7 * DAY && p.timestamp < todayStart);
-  const runRate30 = last7.length >= 3 ? (last7.reduce((s, p) => s + p.cost, 0) / last7.length) * 30 : null;
+  // Official week total first (last 7 complete UTC days, Subscription API);
+  // a day-split series is used only when the API itself returned daily values.
+  const weekTotal = merged.reduce((s, c) => s + c.week, 0);
+  const officialDaily = merged.some((c) => c.byDay.size > 0);
+  const runRate30 = weekTotal > 0
+    ? (weekTotal / 7) * 30
+    : officialDaily && last7.length >= 3 ? (last7.reduce((s, p) => s + p.cost, 0) / last7.length) * 30 : null;
 
   return {
     rows,

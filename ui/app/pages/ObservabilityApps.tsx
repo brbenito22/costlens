@@ -105,7 +105,7 @@ export const ObservabilityApps: React.FC<{ timeRange: TimeRangeOption }> = ({ ti
                     {!model.isLoading && <DeltaBadge pct={s.pct} diff={s.diff} />}
                   </Flex>
                   <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>
-                    {s.share.toFixed(s.share < 1 ? 1 : 0)}% of the bill · {s.count} capabilities · vs previous 30d
+                    {s.share.toFixed(s.share < 1 ? 1 : 0)}% of tenant spend · {s.count} capabilities · vs previous 30d
                   </Text>
                 </Flex>
                 <Sparkline values={s.spark} color={s.color} width={140} height={36} />

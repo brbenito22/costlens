@@ -239,9 +239,10 @@ export const BillingOverview: React.FC<BillingOverviewProps> = () => {
   // Reconciliation vs the authoritative Subscription-API cost (same window).
   const reconPct = useMemo(() => {
     const oc = rateCard.officialCost;
-    if (!oc || oc.total <= 0 || periodCost <= 0) return null;
+    // Multi-tenant: the tenant cost is not comparable with the whole-account total.
+    if (!oc || oc.total <= 0 || periodCost <= 0 || model.rows.some((r) => r.official)) return null;
     return ((periodCost - oc.total) / oc.total) * 100;
-  }, [rateCard.officialCost, periodCost]);
+  }, [rateCard.officialCost, periodCost, model.rows]);
 
   const totalCostSeries = useMemo(
     () => trend.total.map((p) => ({ timestamp: p.timestamp, value: p.cost })),
