@@ -2,6 +2,7 @@
   "name": "costlens",
   "version": "1.0.0",
   "description": "CostLens - see where your Dynatrace spend goes: cost, trends and signals per capability",
+  "license": "MIT",
   "scripts": {
     "start": "dt-app dev",
     "build": "dt-app build",

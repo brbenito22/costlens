@@ -5,7 +5,7 @@ platform's own metering into a cost cockpit: how much you spend, what changed, a
 capabilities the money flows into — priced with your **contract rate card** and aligned with
 **Account Management**.
 
-Built with React + the Dynatrace **Strato** design system. English UI.
+Built with React + the Dynatrace **Strato** design system. English UI. Open source under the [MIT License](LICENSE).
 
 ![Cost Cockpit](docs/screenshots/cockpit.jpg)
 
@@ -369,3 +369,13 @@ metering that feeds Dynatrace's official Cost Management.
 - The per-capability / per-offender figures are an estimate for granular attribution; the **Dynatrace Official Cost** KPI is the authoritative number.
 - **Cost Allocation is not retroactive.** On a tenant with no `dt.cost.*` tagging the tab renders its setup empty state rather than a misleading zero.
 - **Query Cost shows user email addresses.** The data already lives in the billing events and is visible to anyone with billing access, but treat it as a cost signal for fixing queries, not as individual performance monitoring — in practice the offender is usually a dashboard tile, not a person.
+
+---
+
+## License
+
+[MIT](LICENSE) — free to use, modify and distribute, including commercially, as long as the
+copyright and license notice are kept. Provided "as is", without warranty.
+
+CostLens is a community project and is not an official Dynatrace product. Dynatrace is a trademark
+of Dynatrace LLC.
