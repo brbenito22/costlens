@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useDql } from "./useDql";
 import { useRateCard } from "./useRateCard";
 import { useCostModel } from "./useCostModel";
+import { useTenant } from "../context/TenantContext";
 import { computeCostTrend, type BillingTrendRow } from "../utils/costEngine";
 import { billingCostTrendQuery } from "../queries";
 import { domainOf, type CostDomain } from "../utils/costSignals";
@@ -65,6 +66,7 @@ const pctOf = (cur: number, prev: number) => (prev > 0.01 ? ((cur - prev) / prev
 export function usePeriodComparison(mode: ComparisonMode): PeriodComparison {
   const rateCard = useRateCard();
   const model = useCostModel();
+  const tenant = useTenant();
   const trendQ = useDql<BillingTrendRow>(useMemo(() => billingCostTrendQuery(RANGE_30D), []));
 
   return useMemo<PeriodComparison>(() => {
@@ -89,7 +91,14 @@ export function usePeriodComparison(mode: ComparisonMode): PeriodComparison {
       };
     }
 
-    const trend = computeCostTrend((trendQ.data as BillingTrendRow[]) ?? [], rateCard.ratesByName, 24);
+    // Other tenant / whole account: daily official cost from the cost model
+    // (this tenant's Grail trend does not apply there).
+    // Official daily values whenever the per-environment split exists (other
+    // scopes AND this tenant), so the comparison matches Account Management.
+    const otherScope = (tenant.multiTenant && !tenant.isCurrent) || tenant.selectedEnvironments.length > 0;
+    const byCapability = otherScope
+      ? new Map(model.rows.map((r) => [r.capability, r.series]))
+      : computeCostTrend((trendQ.data as BillingTrendRow[]) ?? [], rateCard.ratesByName, 24).byCapability;
     const todayStart = Math.floor(Date.now() / DAY) * DAY;
     const curStart = todayStart - 7 * DAY;
     const prevStart = todayStart - 14 * DAY;
@@ -101,7 +110,7 @@ export function usePeriodComparison(mode: ComparisonMode): PeriodComparison {
     const daysByCapability = new Map<string, DayPair[]>();
     const labels = Array.from({ length: 7 }, (_, i) => fmtDay(curStart + i * DAY));
 
-    for (const [cap, points] of trend.byCapability) {
+    for (const [cap, points] of byCapability) {
       const cur = new Array(7).fill(0);
       const prev = new Array(7).fill(0);
       for (const p of points) {
@@ -126,5 +135,5 @@ export function usePeriodComparison(mode: ComparisonMode): PeriodComparison {
       days: labels.map((label, i) => ({ label, current: totalsCur[i], previous: totalsPrev[i] })),
       daysByCapability,
     };
-  }, [mode, rateCard.isLoading, rateCard.ratesByName, trendQ.data, trendQ.isLoading, trendQ.error, model]);
+  }, [mode, rateCard.isLoading, rateCard.ratesByName, trendQ.data, trendQ.isLoading, trendQ.error, model, tenant]);
 }

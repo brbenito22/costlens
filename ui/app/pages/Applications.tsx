@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { DomainCostSummary } from "../components/cockpit/DomainCostSummary";
 import { CollapsibleSection } from "../components/CollapsibleSection";
+import { GrailOnly } from "../components/TenantSelector";
 import { Flex, Grid, Divider } from "@dynatrace/strato-components/layouts";
 import { Heading, Text } from "@dynatrace/strato-components/typography";
 import { MeterbarIcon } from "@dynatrace/strato-icons";
@@ -186,8 +187,10 @@ export { includeApplications };
 export const ApplicationsArea: React.FC<ApplicationsProps> = ({ timeRange }) => (
   <>
     <DomainCostSummary area="Digital experience & platform" include={includeApplications} />
+    <GrailOnly what="RUM, synthetic and AppEngine activity">
     <CollapsibleSection title="Activity & top traffic" summary="RUM sessions, synthetic executions, AppEngine invocations and top endpoints over the billing window">
       <ApplicationsDetail timeRange={timeRange} />
     </CollapsibleSection>
+    </GrailOnly>
   </>
 );

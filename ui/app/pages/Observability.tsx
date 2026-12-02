@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Overview } from "./Overview";
 import { DomainCostSummary } from "../components/cockpit/DomainCostSummary";
 import { CollapsibleSection } from "../components/CollapsibleSection";
+import { GrailOnly } from "../components/TenantSelector";
 import { Flex, Grid, Divider } from "@dynatrace/strato-components/layouts";
 import { Heading } from "@dynatrace/strato-components/typography";
 import { MeterbarIcon } from "@dynatrace/strato-icons";
@@ -173,11 +174,13 @@ export { includeObservability };
 export const ObservabilityArea: React.FC<ObservabilityProps> = ({ timeRange }) => (
   <>
     <DomainCostSummary area="Observability data" include={includeObservability} />
+    <GrailOnly what="Ingestion volumes and top contributors">
     <CollapsibleSection title="Ingestion volumes & top contributors" summary="Volume per signal over the billing window and the biggest sources (top contributors scan raw data only when you ask)">
       <ObservabilityDetail timeRange={timeRange} />
     </CollapsibleSection>
     <CollapsibleSection title="Week-over-week ingestion" summary="Ingestion rate, monitored hosts/services and this week vs last week">
       <Overview timeRange={timeRange} embedded />
     </CollapsibleSection>
+    </GrailOnly>
   </>
 );

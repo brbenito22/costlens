@@ -15,6 +15,8 @@ import {
 import { billingDetailByTypeQuery, billingCostTrendQuery, billingDetailByTypePrevQuery } from "../queries";
 import { normalizeCapabilityName } from "../constants/rateCard";
 import { domainOf, type CostDomain } from "../utils/costSignals";
+import { useTenant } from "../context/TenantContext";
+import { buildOfficialModel, officialLookup } from "../utils/officialModel";
 import { TIME_RANGE_OPTIONS, type TimeRangeOption } from "../types";
 
 const RANGE_30D = TIME_RANGE_OPTIONS.find((t) => t.value === "30d") ?? TIME_RANGE_OPTIONS[4];
@@ -67,9 +69,124 @@ export interface CostModel {
  * indexed system data, not raw logs/spans). Numbers are therefore identical
  * across tabs by construction.
  */
+/** Month run-rate from the last 7 COMPLETE days of a cost trend (partial current bin excluded). */
+function runRateFromTrend(total: CostTrendPoint[], binH: number): number | null {
+  const now = Date.now();
+  const binMs = binH * 3_600_000;
+  const complete = total.filter((p) => p.timestamp + binMs <= now && p.timestamp >= now - 8 * 86_400_000);
+  const last7 = complete.slice(-Math.max(1, Math.round(168 / binH)));
+  const days = (last7.length * binH) / 24;
+  return days >= 1 ? (last7.reduce((s, p) => s + p.cost, 0) / days) * 30 : null;
+}
+
+/** Cost model for another tenant / the whole account (official per-environment cost only). */
+function officialScopeModel(
+  envs: Parameters<typeof buildOfficialModel>[0],
+  rateCard: ReturnType<typeof useRateCard>,
+  w: { window: TimeRangeOption; aligned: boolean; periodFrom: string | null },
+  grail?: Parameters<typeof buildOfficialModel>[1],
+): CostModel {
+  const o = buildOfficialModel(envs, grail);
+  const env = deltaOrNew(o.cost30, o.prev30);
+  return {
+    isLoading: rateCard.isLoading, error: null, window: w.window, aligned: w.aligned, periodFrom: w.periodFrom,
+    rows: o.rows, total: o.total, officialTotal: o.total,
+    cost30: o.cost30, prev30: o.prev30, deltaPct: env.pct,
+    monthly: o.cost30 * (HOURS_PER_MONTH / RANGE_30D.hours), runRate30: o.runRate30,
+    totalSeries: o.totalSeries, rateSource: rateCard.source, currencyFromRateCard: rateCard.currency,
+  };
+}
+
+interface Inputs {
+  rateCard: ReturnType<typeof useRateCard>;
+  window: TimeRangeOption;
+  detail: BillingDetailRow[];
+  d30: BillingDetailRow[];
+  p30: BillingDetailRow[];
+  trend: BillingTrendRow[];
+  officialMap: Map<string, { name: string; periodTotal: number; last30: number | null; prev30: number | null }>;
+}
+
+/**
+ * Rows for THIS tenant from its Grail billing events. When official
+ * per-capability cost exists, it is the ONLY source of cost (Account
+ * Management parity): a capability with no official value counts as 0 —
+ * never as a Grail estimate — and official capabilities missing from Grail
+ * are still listed. Without official data, Grail × rate card is used.
+ */
+function grailRows(i: Inputs): { rows: CostRow[]; trendTotal: CostTrendPoint[]; binH: number } {
+  const rates = i.rateCard.ratesByName;
+  const cur = computeCost(i.detail, rates, i.window.hours);
+  const c30 = computeCost(i.d30, rates, RANGE_30D.hours);
+  const p30 = computeCost(i.p30, rates, RANGE_30D.hours);
+  const binH = binHoursOf(i.window.binInterval);
+  const trend = computeCostTrend(i.trend, rates, binH);
+  const by30 = new Map(c30.rows.filter((r) => !r.unmatched).map((r) => [r.capability, r.cost]));
+  const byP30 = new Map(p30.rows.filter((r) => !r.unmatched).map((r) => [r.capability, r.cost]));
+  const hasOfficial = i.officialMap.size > 0;
+
+  const toRow = (r: CapabilityCost): CostRow => {
+    const o = i.officialMap.get(normalizeCapabilityName(r.capability));
+    const cost30 = hasOfficial ? o?.last30 ?? 0 : by30.get(r.capability) ?? null;
+    const prev30 = hasOfficial ? o?.prev30 ?? 0 : byP30.get(r.capability) ?? null;
+    const d = deltaOrNew(cost30 ?? undefined, prev30 ?? undefined);
+    return {
+      ...r,
+      cost: hasOfficial ? o?.periodTotal ?? 0 : r.cost,
+      domain: domainOf(r.capability),
+      share: 0, cost30, prev30, deltaPct: d.pct, isNew: d.isNew,
+      series: trend.byCapability.get(r.capability) ?? [],
+      official: Boolean(o),
+    };
+  };
+
+  const rows = cur.rows.filter((r) => !r.unmatched).map(toRow);
+  if (hasOfficial) {
+    const seen = new Set(rows.map((r) => normalizeCapabilityName(r.capability)));
+    for (const [k, o] of i.officialMap) {
+      if (seen.has(k) || o.periodTotal <= 0) continue;
+      rows.push(toRow({ capability: o.name, quantity: 0, unitLabel: "", pricePerUnit: 0, cost: 0, unmatched: false }));
+    }
+  }
+  const kept = rows.filter((r) => r.cost > 0 || (!hasOfficial && r.quantity > 0));
+  const total = kept.reduce((s, r) => s + r.cost, 0);
+  for (const r of kept) r.share = total > 0 ? (r.cost / total) * 100 : 0;
+  kept.sort((a, b) => b.cost - a.cost);
+  return { rows: kept, trendTotal: trend.total, binH };
+}
+
+/** Final model for paths 3/4 (rows already priced by grailRows). */
+function assembleGrailModel(
+  g: ReturnType<typeof grailRows>,
+  rateCard: ReturnType<typeof useRateCard>,
+  w: { window: TimeRangeOption; aligned: boolean; periodFrom: string | null },
+  q: { loading: boolean; error: string | null; has30: boolean; hasP30: boolean },
+): CostModel {
+  const sum = (vals: (number | null)[]) => vals.reduce<number>((s, v) => s + (v ?? 0), 0);
+  const official = rateCard.officialByCap.size > 0;
+  const cost30 = q.has30 || official ? sum(g.rows.map((r) => r.cost30)) : null;
+  const prev30 = q.hasP30 || official ? sum(g.rows.map((r) => r.prev30)) : null;
+  const env = deltaOrNew(cost30 ?? undefined, prev30 ?? undefined);
+  return {
+    isLoading: q.loading,
+    error: q.error,
+    window: w.window, aligned: w.aligned, periodFrom: w.periodFrom,
+    rows: g.rows,
+    total: g.rows.reduce((s, r) => s + r.cost, 0),
+    officialTotal: rateCard.officialCost?.total ?? null,
+    cost30, prev30, deltaPct: env.pct,
+    monthly: cost30 !== null ? cost30 * (HOURS_PER_MONTH / RANGE_30D.hours) : null,
+    runRate30: runRateFromTrend(g.trendTotal, g.binH),
+    totalSeries: g.trendTotal,
+    rateSource: rateCard.source,
+    currencyFromRateCard: rateCard.currency,
+  };
+}
+
 export function useCostModel(): CostModel {
   const rateCard = useRateCard();
   const { range: window, aligned, periodFrom } = useBillingPeriod();
+  const tenant = useTenant();
 
   const detailQ = useDql<BillingDetailRow>(useMemo(() => billingDetailByTypeQuery(window), [window]));
   const trendQ = useDql<BillingTrendRow>(useMemo(() => billingCostTrendQuery(window), [window]));
@@ -77,73 +194,36 @@ export function useCostModel(): CostModel {
   const p30Q = useDql<BillingDetailRow>(useMemo(() => billingDetailByTypePrevQuery(RANGE_30D), []));
 
   return useMemo<CostModel>(() => {
-    const rates = rateCard.ratesByName;
-    const cur = computeCost((detailQ.data as BillingDetailRow[]) ?? [], rates, window.hours);
-    const c30 = computeCost((d30Q.data as BillingDetailRow[]) ?? [], rates, RANGE_30D.hours);
-    const p30 = computeCost((p30Q.data as BillingDetailRow[]) ?? [], rates, RANGE_30D.hours);
-    const binH = binHoursOf(window.binInterval);
-    const trend = computeCostTrend((trendQ.data as BillingTrendRow[]) ?? [], rates, binH);
+    const w = { window, aligned, periodFrom };
+    const grailLoading = detailQ.isLoading || trendQ.isLoading || d30Q.isLoading || p30Q.isLoading;
 
-    const by30 = new Map(c30.rows.filter((r) => !r.unmatched).map((r) => [r.capability, r.cost]));
-    const byP30 = new Map(p30.rows.filter((r) => !r.unmatched).map((r) => [r.capability, r.cost]));
-    const off = (cap: string) => rateCard.officialByCap.get(normalizeCapabilityName(cap));
+    // 1) Another tenant / whole account: official per-environment cost only.
+    if (tenant.multiTenant && !tenant.isCurrent) return officialScopeModel(tenant.selectedEnvironments, rateCard, w);
 
-    const priced = cur.rows.filter((r) => !r.unmatched && (r.quantity > 0 || (off(r.capability)?.periodTotal ?? 0) > 0));
-    let total = 0;
-    const draft = priced.map((r) => {
-      const o = off(r.capability);
-      const cost = o?.periodTotal ?? r.cost;
-      total += cost;
-      const cost30 = o?.last30 ?? by30.get(r.capability) ?? null;
-      const prev30 = o?.prev30 ?? byP30.get(r.capability) ?? null;
-      const d = deltaOrNew(cost30 ?? undefined, prev30 ?? undefined);
-      return {
-        ...r,
-        cost,
-        domain: domainOf(r.capability),
-        share: 0,
-        cost30,
-        prev30,
-        deltaPct: d.pct,
-        isNew: d.isNew,
-        series: trend.byCapability.get(r.capability) ?? [],
-        official: Boolean(o),
-      } as CostRow;
+    // 2) This tenant with its official per-environment slice (has DAILY values):
+    //    official cost, Grail only adds quantity / unit price.
+    if (tenant.selectedEnvironments.length > 0) {
+      const facts = new Map(
+        computeCost((detailQ.data as BillingDetailRow[]) ?? [], rateCard.ratesByName, window.hours)
+          .rows.filter((r) => !r.unmatched)
+          .map((r) => [normalizeCapabilityName(r.capability), { quantity: r.quantity, unitLabel: r.unitLabel, pricePerUnit: r.pricePerUnit }]),
+      );
+      return { ...officialScopeModel(tenant.selectedEnvironments, rateCard, w, facts), isLoading: rateCard.isLoading || detailQ.isLoading };
+    }
+
+    // 3) Official per-capability totals (no per-environment split) or 4) Grail estimate.
+    const g = grailRows({
+      rateCard, window,
+      detail: (detailQ.data as BillingDetailRow[]) ?? [],
+      d30: (d30Q.data as BillingDetailRow[]) ?? [],
+      p30: (p30Q.data as BillingDetailRow[]) ?? [],
+      trend: (trendQ.data as BillingTrendRow[]) ?? [],
+      officialMap: tenant.multiTenant ? officialLookup(tenant.selectedEnvironments) : rateCard.officialByCap,
     });
-    for (const r of draft) r.share = total > 0 ? (r.cost / total) * 100 : 0;
-    draft.sort((a, b) => b.cost - a.cost);
-
-    // Environment 30d totals (official per-capability values win when present).
-    const sum = (vals: (number | null)[]) => vals.reduce<number>((s, v) => s + (v ?? 0), 0);
-    const cost30 = d30Q.data ? sum(draft.map((r) => r.cost30)) : null;
-    const prev30 = p30Q.data ? sum(draft.map((r) => r.prev30)) : null;
-    const env = deltaOrNew(cost30 ?? undefined, prev30 ?? undefined);
-
-    // Run-rate from the last 7 COMPLETE bins-worth of days (excludes the partial current bin).
-    const now = Date.now();
-    const binMs = binH * 3_600_000;
-    const complete = trend.total.filter((p) => p.timestamp + binMs <= now && p.timestamp >= now - 8 * 86_400_000);
-    const last7 = complete.slice(-Math.max(1, Math.round(168 / binH)));
-    const days = (last7.length * binH) / 24;
-    const runRate30 = days >= 1 ? (last7.reduce((s, p) => s + p.cost, 0) / days) * 30 : null;
-
-    return {
-      isLoading: rateCard.isLoading || detailQ.isLoading || trendQ.isLoading || d30Q.isLoading || p30Q.isLoading,
+    return assembleGrailModel(g, rateCard, w, {
+      loading: rateCard.isLoading || grailLoading,
       error: detailQ.error ?? trendQ.error ?? d30Q.error ?? p30Q.error ?? null,
-      window,
-      aligned,
-      periodFrom,
-      rows: draft,
-      total,
-      officialTotal: rateCard.officialCost?.total ?? null,
-      cost30,
-      prev30,
-      deltaPct: env.pct,
-      monthly: cost30 !== null ? cost30 * (HOURS_PER_MONTH / RANGE_30D.hours) : null,
-      runRate30,
-      totalSeries: trend.total,
-      rateSource: rateCard.source,
-      currencyFromRateCard: rateCard.currency,
-    };
-  }, [rateCard, window, aligned, periodFrom, detailQ, trendQ, d30Q, p30Q]);
+      has30: Boolean(d30Q.data), hasP30: Boolean(p30Q.data),
+    });
+  }, [rateCard, tenant, window, aligned, periodFrom, detailQ, trendQ, d30Q, p30Q]);
 }

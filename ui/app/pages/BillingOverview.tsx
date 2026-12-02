@@ -1,6 +1,7 @@
 import { rateSourceLabel } from "../constants/rateCard";
 import React, { useMemo, useState } from "react";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { useCostModel } from "../hooks/useCostModel";
 import { PeriodCompare } from "../components/cockpit/PeriodCompare";
 import { StatusChip } from "../components/StatusChip";
 import { CollapsibleSection } from "../components/CollapsibleSection";
@@ -172,8 +173,14 @@ export const BillingOverview: React.FC<BillingOverviewProps> = () => {
     [projDetailQ.data, rateCard.ratesByName],
   );
 
-  const periodCost = breakdown.totalCost;
-  const monthlyCost = projBreakdown.totalCost * (HOURS_PER_MONTH / PROJECTION_RANGE.hours);
+  // With official cost available, the headline numbers come from it (Account
+  // Management parity) — the Grail × rate-card figures are only an estimate.
+  const model = useCostModel();
+  const officialHeadline = model.rows.some((r) => r.official);
+  const periodCost = officialHeadline ? model.total : breakdown.totalCost;
+  const monthlyCost = officialHeadline && model.monthly !== null
+    ? model.monthly
+    : projBreakdown.totalCost * (HOURS_PER_MONTH / PROJECTION_RANGE.hours);
   const annualCost = monthlyCost * 12;
   const projLoading = rateCard.isLoading || projDetailQ.isLoading;
 

@@ -1,5 +1,6 @@
 import { appSettingsObjectsClient } from "@dynatrace-sdk/client-app-settings-v2";
 import { defaultRateCard } from "../ui/app/constants/rateCard";
+import { fetchEnvironmentCosts } from "./environmentCosts";
 import type {
   RateCardFunctionResponse,
   RateCardResponse,
@@ -206,6 +207,7 @@ async function fetchPerCapabilityCosts(
   subId: string,
   token: string,
   capabilities: Array<{ key: string; name: string }>,
+  period: { start?: string; end?: string } = {},
 ): Promise<OfficialCapabilityCost[]> {
   const valueKeys = ["value", "cost", "totalCost", "amount", "total"];
   const now = Date.now();
@@ -219,22 +221,29 @@ async function fetchPerCapabilityCosts(
         `${apiBase}/sub/v2/accounts/${accountId}/subscriptions/${subId}/cost?capabilityKeys=${encodeURIComponent(c.key)}`,
         token,
       );
-      const rows = findRows(res) as Array<Record<string, unknown>>;
+      const all = findRows(res) as Array<Record<string, unknown>>;
+      const rows = inPeriod(all, period.start, period.end);
       let periodTotal = 0, last30 = 0, prev30 = 0, timed = 0, counted = 0;
+      // last30 / prev30 may reach back before the period start, so use all rows for them.
+      for (const r of all) {
+        const v = pickNumber(r, valueKeys);
+        const tsRaw = (r.endTime ?? r.startTime) as string | undefined;
+        const ts = typeof tsRaw === "string" ? Date.parse(tsRaw) : NaN;
+        if (v === undefined || !isFinite(ts)) continue;
+        if (ts >= d30) last30 += v;
+        else if (ts >= d60) prev30 += v;
+      }
       for (const r of rows) {
         const v = pickNumber(r, valueKeys);
         if (v === undefined) continue;
         counted++;
         periodTotal += v;
         const tsRaw = (r.endTime ?? r.startTime) as string | undefined;
-        const ts = typeof tsRaw === "string" ? Date.parse(tsRaw) : NaN;
-        if (isFinite(ts)) {
-          timed++;
-          if (ts >= d30) last30 += v;
-          else if (ts >= d60) prev30 += v;
-        }
+        if (typeof tsRaw === "string" && isFinite(Date.parse(tsRaw))) timed++;
       }
-      if (counted === 0 || periodTotal === 0) return undefined;
+      // A capability billed at ZERO is a real answer (included volume, not used):
+      // keep it, so the UI never falls back to a Grail estimate for it.
+      if (counted === 0) return { name: c.name, periodTotal: 0, last30: 0, prev30: 0 };
       const sliced = counted >= 5 && timed === counted;
       return { name: c.name, periodTotal, last30: sliced ? last30 : null, prev30: sliced ? prev30 : null };
     } catch {
@@ -261,7 +270,7 @@ async function resolveSubscription(
   accountId: string,
   token: string,
   subscriptionId: string | undefined,
-): Promise<{ subId?: string; budget?: OfficialBudget; diag?: string }> {
+): Promise<{ subId?: string; budget?: OfficialBudget; diag?: string; periodStart?: string; periodEnd?: string }> {
   const subs = await getJson(`${apiBase}/sub/v2/accounts/${accountId}/subscriptions`, token);
   const list = findRows(subs) as Array<Record<string, unknown>>;
   const chosen = subscriptionId
@@ -274,7 +283,23 @@ async function resolveSubscription(
     const keys = subs && typeof subs === "object" ? Object.keys(subs as object).join(",") : typeof subs;
     return { budget, diag: `no subscription found (subscriptions response: ${list.length} rows; top-level: ${keys})` };
   }
-  return { subId, budget };
+  // Documented on GET subscriptions: startTime / endTime ("2021-05-01").
+  const day = (v: unknown) => (typeof v === "string" && /^d{4}-d{2}-d{2}/.test(v) ? v.slice(0, 10) : undefined);
+  const periodStart = budget?.periodStart ?? day(chosen?.startTime);
+  const periodEnd = budget?.periodEnd ?? day(chosen?.endTime);
+  return { subId, budget, periodStart, periodEnd };
+}
+
+/** Keeps only cost rows that fall inside the subscription period (the cost API has no period filter). */
+function inPeriod(rows: Array<Record<string, unknown>>, start?: string, end?: string): Array<Record<string, unknown>> {
+  if (!start) return rows;
+  const from = Date.parse(`${start}T00:00:00Z`);
+  const to = end ? Date.parse(`${end}T23:59:59Z`) : Number.POSITIVE_INFINITY;
+  return rows.filter((r) => {
+    const raw = (r.startTime ?? r.endTime ?? r.lastBookingDate) as string | undefined;
+    const ts = typeof raw === "string" ? Date.parse(raw) : NaN;
+    return !isFinite(ts) || (ts >= from && ts <= to);
+  });
 }
 
 /** First string value among `keys` present on the row, or undefined. */
@@ -348,7 +373,7 @@ async function fetchOfficialCost(
     if (!sub.subId) return { budget, diag: sub.diag ?? "no subscription found" };
 
     const cost = await getJson(`${apiBase}/sub/v2/accounts/${accountId}/subscriptions/${sub.subId}/cost`, token);
-    const rows = findRows(cost) as Array<Record<string, unknown>>;
+    const rows = inPeriod(findRows(cost) as Array<Record<string, unknown>>, sub.periodStart, sub.periodEnd);
     if (rows.length === 0) {
       const keys = cost && typeof cost === "object" ? Object.keys(cost as object).join(",") : typeof cost;
       return { budget, diag: `cost endpoint returned no rows (top-level keys: ${keys})` };
@@ -366,7 +391,8 @@ async function fetchOfficialCost(
         total: agg.total,
         currency: agg.currency,
         subscriptionId: sub.subId,
-        periodFrom: agg.periodFrom,
+        // The commitment period start (what Account Management shows), not the first booked day.
+        periodFrom: sub.periodStart ?? agg.periodFrom,
         periodTo: agg.periodTo,
       },
       budget,
@@ -417,10 +443,19 @@ export default async function (): Promise<RateCardFunctionResponse> {
         .filter((c) => c.key && c.name)
         .map((c) => ({ key: String(c.key), name: String(c.name) }));
       if (keys.length > 0) {
-        finalCapCosts = await fetchPerCapabilityCosts(apiBase, account_id, officialCost.subscriptionId, token, keys);
+        finalCapCosts = await fetchPerCapabilityCosts(apiBase, account_id, officialCost.subscriptionId, token, keys, {
+          start: officialCost.periodFrom,
+        });
       }
     }
     const officialCostDiag = `${diag}; per-capability: ${finalCapCosts.length}`;
+
+    // Per-tenant split (same scope). Powers the tenant selector when the
+    // account has more than one environment.
+    const env = officialCost?.subscriptionId
+      ? await fetchEnvironmentCosts(getJson, apiBase, account_id, officialCost.subscriptionId, token, officialCost.periodFrom)
+      : { environments: [], diag: "no subscription" };
+    const envFields = { environmentCosts: env.environments, environmentCostsDiag: env.diag };
 
     // Manual commitment override wins when the API doesn't expose the budget.
     const manual = Number(settings.annual_commitment);
@@ -431,9 +466,9 @@ export default async function (): Promise<RateCardFunctionResponse> {
         : undefined);
 
     if (!accountRateCard || accountRateCard.length === 0) {
-      return { data: defaultRateCard, source: "default", officialCost, officialCostDiag, officialBudget, officialCapabilityCosts: finalCapCosts };
+      return { data: defaultRateCard, source: "default", officialCost, officialCostDiag, officialBudget, officialCapabilityCosts: finalCapCosts, ...envFields };
     }
-    return { data: accountRateCard, source: "account", officialCost, officialCostDiag, officialBudget, officialCapabilityCosts: finalCapCosts };
+    return { data: accountRateCard, source: "account", officialCost, officialCostDiag, officialBudget, officialCapabilityCosts: finalCapCosts, ...envFields };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     return { data: defaultRateCard, source: "default", error: message };

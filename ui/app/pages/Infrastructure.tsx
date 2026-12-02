@@ -2,6 +2,7 @@ import { rateSourceLabel } from "../constants/rateCard";
 import React, { useMemo } from "react";
 import { DomainCostSummary } from "../components/cockpit/DomainCostSummary";
 import { CollapsibleSection } from "../components/CollapsibleSection";
+import { GrailOnly } from "../components/TenantSelector";
 import { Cloud } from "./Cloud";
 import { Flex, Divider } from "@dynatrace/strato-components/layouts";
 import { Heading, Text } from "@dynatrace/strato-components/typography";
@@ -190,6 +191,7 @@ export const Infrastructure: React.FC<InfrastructureProps> = ({ timeRange }) => 
     />
     <DomainCostSummary area="Infrastructure & Cloud" include={includeInfraCloud} />
     <Heading level={4} style={{ margin: "8px 0 0" }}>Inventory &amp; usage</Heading>
+    <GrailOnly what="Host, Kubernetes and cloud inventory">
     <CollapsibleSection title="Hosts" summary="Monitored hosts by mode, CPU, license consumption per host">
       <HostsDetail timeRange={timeRange} />
     </CollapsibleSection>
@@ -199,5 +201,6 @@ export const Infrastructure: React.FC<InfrastructureProps> = ({ timeRange }) => 
     <CollapsibleSection title="Cloud providers" summary="AWS, Azure and GCP services, cloud-hosted hosts and cloud metrics cost">
       <Cloud timeRange={timeRange} embedded />
     </CollapsibleSection>
+    </GrailOnly>
   </Flex>
 );

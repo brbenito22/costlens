@@ -12,6 +12,7 @@ import {
   type OfficialCost,
   type OfficialBudget,
   type OfficialCapabilityCost,
+  type EnvironmentCost,
 } from "../constants/rateCard";
 
 const RATE_CARD_FUNCTION = "get-rate-card";
@@ -61,6 +62,8 @@ export interface RateCardState {
    *  Empty map when the API doesn't expose the breakdown — callers fall back
    *  to the Grail×rate-card estimation. */
   officialByCap: Map<string, OfficialCapabilityCost>;
+  /** Official cost per environment (tenant) of the account; empty when unavailable. */
+  environmentCosts: EnvironmentCost[];
 }
 
 function buildRates(card: RateCardResponse): CapabilityRate[] {
@@ -101,6 +104,7 @@ export function useRateCard(): RateCardState {
   const [officialCostDiag, setOfficialCostDiag] = useState<string | null>(null);
   const [officialBudget, setOfficialBudget] = useState<OfficialBudget | null>(null);
   const [officialCapCosts, setOfficialCapCosts] = useState<OfficialCapabilityCost[]>([]);
+  const [environmentCosts, setEnvironmentCosts] = useState<EnvironmentCost[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -117,6 +121,7 @@ export function useRateCard(): RateCardState {
         setOfficialCostDiag(body.officialCostDiag ?? null);
         setOfficialBudget(body.officialBudget ?? null);
         setOfficialCapCosts(body.officialCapabilityCosts ?? []);
+        setEnvironmentCosts(body.environmentCosts ?? []);
         if (body.error) setError(body.error);
       } catch (err) {
         if (cancelled) return;
@@ -151,6 +156,7 @@ export function useRateCard(): RateCardState {
       officialCostDiag,
       officialBudget,
       officialByCap: buildOfficialByCap(officialCapCosts),
+      environmentCosts,
     };
-  }, [card, isLoading, error, source, officialCost, officialCostDiag, officialBudget, officialCapCosts]);
+  }, [card, isLoading, error, source, officialCost, officialCostDiag, officialBudget, officialCapCosts, environmentCosts]);
 }

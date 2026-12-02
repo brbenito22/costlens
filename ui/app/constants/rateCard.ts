@@ -76,6 +76,27 @@ export interface OfficialBudget {
   source: "api" | "settings";
 }
 
+/** One day of official cost for one capability in one environment. */
+export interface DailyCost { day: string; value: number }
+
+/** Official per-capability cost of ONE environment (tenant). */
+export interface EnvironmentCapabilityCost extends OfficialCapabilityCost {
+  key: string;
+  /** Chronological daily cost (yyyy-mm-dd), covering at least the last 60 days. */
+  daily: DailyCost[];
+}
+
+/** Official cost breakdown of one environment (Subscription API v3 /environments/cost). */
+export interface EnvironmentCost {
+  environmentId: string;
+  /** Friendly name — only when the OAuth client also has account-env-read. */
+  name?: string;
+  /** Environment URL (only with account-env-read) — used to recognise the current tenant. */
+  url?: string;
+  total: number;
+  capabilities: EnvironmentCapabilityCost[];
+}
+
 /** App-function response shape. */
 export interface RateCardFunctionResponse {
   error?: string;
@@ -90,6 +111,10 @@ export interface RateCardFunctionResponse {
   officialBudget?: OfficialBudget;
   /** Official per-capability costs from the Subscription API, when exposed. */
   officialCapabilityCosts?: OfficialCapabilityCost[];
+  /** Official cost per environment (tenant) of the account — present when the account has them. */
+  environmentCosts?: EnvironmentCost[];
+  /** Why environment costs are / aren't available. */
+  environmentCostsDiag?: string;
 }
 
 const PER_GIBI_HOURS = "Per 100,000 memory-gibibyte-hours";

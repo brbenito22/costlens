@@ -161,8 +161,14 @@ export const CapabilityDetailSheet: React.FC<CapabilityDetailSheetProps> = ({
           {/* Compact facts */}
           <Grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap={12}>
             <Tile label={t("billing.last30")} accent={color} value={cost30 !== null ? money(cost30) : "—"} sub="trailing 30 days" />
-            <Tile label={t("capsheet.quantity")} accent={color} value={fmtNum(capability.quantity, 2)} sub={capability.unitLabel} />
-            <Tile label={t("capsheet.price")} accent={color} value={money(capability.pricePerUnit, capability.pricePerUnit < 0.01 ? 6 : 4)} sub={`per ${capability.unitLabel.replace(/s$/, "")}`} />
+            {capability.unitLabel ? (
+              <>
+                <Tile label={t("capsheet.quantity")} accent={color} value={fmtNum(capability.quantity, 2)} sub={capability.unitLabel} />
+                <Tile label={t("capsheet.price")} accent={color} value={money(capability.pricePerUnit, capability.pricePerUnit < 0.01 ? 6 : 4)} sub={`per ${capability.unitLabel.replace(/s$/, "")}`} />
+              </>
+            ) : (
+              <Tile label="Source" accent={color} value="Official" sub="Account Management cost per tenant; quantity and unit price are not exposed there" />
+            )}
           </Grid>
 
           {/* Week vs last week */}

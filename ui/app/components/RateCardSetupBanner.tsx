@@ -67,6 +67,9 @@ export const RateCardSetupBanner: React.FC = () => (
       , choose <strong>Account Rate Card</strong> and paste the three values. Leave every other field as it is.
     </Step>
     <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>
+      Account with several tenants? Add <Code>account-env-read</Code> to the same client (optional) to see tenant names in the scope selector; without it the tenant ID is shown.
+    </Text>
+    <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>
       If prices do not change after saving, allow outbound calls to <Code>sso.dynatrace.com</Code> and <Code>api.dynatrace.com</Code> in{" "}
       <strong>Settings → General → External requests</strong>.
     </Text>

@@ -85,6 +85,8 @@ client with **one permission**:
 3. In CostLens → **Billing → Configure rate card** → *Account Rate Card* → paste the three values. Leave the other fields as they are.
 4. If prices don't change, allow outbound calls to `sso.dynatrace.com` and `api.dynatrace.com` in **Settings → General → External requests**.
 
+**Accounts with several tenants.** When the account has more than one environment, a **Scope** selector appears at the top: *Whole account* (every tenant summed, like Account Management) or any single tenant. Other tenants and the whole account use the official per-environment cost (`/sub/v3/.../environments/cost`, same `account-uac-read` permission); hosts, ingestion and query detail come from Grail and are available for the tenant the app runs in. Optionally add `account-env-read` to the client to show tenant names instead of IDs.
+
 An AppEngine function exchanges the client credentials for a token, reads the rate card and the
 per-capability official cost from the Account Management / Subscription APIs, and returns only
 prices and totals to the UI. The secret stays in the app settings (stored encrypted) and never
