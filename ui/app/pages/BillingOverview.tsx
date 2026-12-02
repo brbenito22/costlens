@@ -2,6 +2,7 @@ import { rateSourceLabel } from "../constants/rateCard";
 import React, { useMemo, useState } from "react";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { useCostModel } from "../hooks/useCostModel";
+import { CostDiagnostics } from "../components/CostDiagnostics";
 import { PeriodCompare } from "../components/cockpit/PeriodCompare";
 import { StatusChip } from "../components/StatusChip";
 import { CollapsibleSection } from "../components/CollapsibleSection";
@@ -318,6 +319,8 @@ export const BillingOverview: React.FC<BillingOverviewProps> = () => {
       </CollapsibleSection>
 
       {/* ── Footer: safeguard note + app self-cost estimate (on demand) ───────── */}
+      <CostDiagnostics />
+
       <CollapsibleSection title="What this app costs to run" summary="Query consumption of CostLens itself and the safeguards that keep it near zero">
         <SelfCostFooter />
       </CollapsibleSection>

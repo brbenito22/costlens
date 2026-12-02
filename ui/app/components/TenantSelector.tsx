@@ -4,16 +4,46 @@ import { Text } from "@dynatrace/strato-components/typography";
 import Colors from "@dynatrace/strato-design-tokens/colors";
 import { ACCOUNT_SCOPE, useTenant } from "../context/TenantContext";
 import { useCurrency } from "../context/CurrencyContext";
+import { useRateCard } from "../hooks/useRateCard";
+
+/** Why the selector is locked to this tenant (no per-tenant split available). */
+function lockedReason(source: string, envCount: number, diag: string | null, loading: boolean): string {
+  if (loading) return "Loading tenants…";
+  if (source !== "account") return "Configure the account rate card (Billing → Configure rate card) to list the account's tenants";
+  if (envCount === 1) return "Account Management returned a single tenant for this subscription";
+  return `Tenant list unavailable — see Billing → Diagnostics${diag ? ` (${diag.slice(0, 90)}${diag.length > 90 ? "…" : ""})` : ""}`;
+}
 
 /**
- * Account / tenant selector — shown only when the account has more than one
- * tenant. "Whole account" sums every tenant, like Account Management's
- * default Cost & Usage view; picking a tenant shows only its cost.
+ * Account / tenant selector, on top of every tab. "Whole account" sums every
+ * tenant, like Account Management's default Cost & Usage view; picking a
+ * tenant shows only its cost. When the per-tenant split is not available the
+ * selector stays visible, locked to this tenant, and says why.
  */
 export const TenantSelector: React.FC = () => {
   const t = useTenant();
+  const rc = useRateCard();
   const { money } = useCurrency();
-  if (!t.multiTenant) return null;
+  if (!t.multiTenant) {
+    return (
+      <Flex alignItems="center" gap={12} flexWrap="wrap" style={{ padding: "16px 24px 0", maxWidth: 1480 }}>
+        <Text textStyle="small-emphasized" style={{ color: Colors.Text.Neutral.Subdued, textTransform: "uppercase", letterSpacing: "0.06em" }}>
+          Scope
+        </Text>
+        <select
+          aria-label="Account or tenant"
+          disabled
+          value="current"
+          style={{ minWidth: 320, padding: "8px 14px", borderRadius: 12, border: `1px solid ${Colors.Border.Neutral.Default}`, background: Colors.Background.Surface.Default, color: Colors.Text.Neutral.Subdued, fontSize: 14, fontWeight: 600, opacity: 0.8 }}
+        >
+          <option value="current">This tenant{t.currentEnvId ? ` (${t.currentEnvId})` : ""}</option>
+        </select>
+        <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>
+          {lockedReason(rc.source, rc.environmentCosts.length, rc.environmentCostsDiag, rc.isLoading)}
+        </Text>
+      </Flex>
+    );
+  }
 
   const accountTotal = t.options.reduce((s, o) => s + o.total, 0);
   return (

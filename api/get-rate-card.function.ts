@@ -265,6 +265,35 @@ async function fetchPerCapabilityCosts(
  * itself carries the commitment + subscription period, which the id alone
  * cannot give us.
  */
+/** "2026-02-10" from a date-ish string, or undefined. */
+const dayOf = (v: unknown): string | undefined =>
+  typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : undefined;
+
+/**
+ * The subscription that is billing TODAY. Accounts keep old (expired)
+ * subscriptions in the list, and taking the first one showed a finished
+ * period with zero recent cost. Preference: explicitly configured id →
+ * status ACTIVE → period covering today → most recent start.
+ */
+function pickSubscription(list: Array<Record<string, unknown>>, configured: string | undefined): Record<string, unknown> | undefined {
+  const idOf = (r: Record<string, unknown>) => (r.subscriptionUuid ?? r.uuid ?? r.id) as string | undefined;
+  if (configured) {
+    const hit = list.find((r) => idOf(r) === configured);
+    if (hit) return hit;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const start = (r: Record<string, unknown>) => dayOf(r.startTime) ?? "";
+  const covers = (r: Record<string, unknown>) => start(r) <= today && (dayOf(r.endTime) ?? "9999-12-31") >= today;
+  const active = (r: Record<string, unknown>) => String(r.status ?? "").toUpperCase() === "ACTIVE";
+  const byRecent = (x: Record<string, unknown>[]) => [...x].sort((m, n) => start(n).localeCompare(start(m)));
+  return (
+    byRecent(list.filter((r) => active(r) && covers(r)))[0] ??
+    byRecent(list.filter(covers))[0] ??
+    byRecent(list.filter(active))[0] ??
+    byRecent(list)[0]
+  );
+}
+
 async function resolveSubscription(
   apiBase: string,
   accountId: string,
@@ -273,21 +302,19 @@ async function resolveSubscription(
 ): Promise<{ subId?: string; budget?: OfficialBudget; diag?: string; periodStart?: string; periodEnd?: string }> {
   const subs = await getJson(`${apiBase}/sub/v2/accounts/${accountId}/subscriptions`, token);
   const list = findRows(subs) as Array<Record<string, unknown>>;
-  const chosen = subscriptionId
-    ? list.find((r) => [r.subscriptionUuid, r.uuid, r.id].includes(subscriptionId)) ?? list[0]
-    : list[0];
+  const chosen = pickSubscription(list, subscriptionId);
   const budget = extractBudget(chosen);
-  const subId = subscriptionId ?? ((chosen?.subscriptionUuid ?? chosen?.uuid ?? chosen?.id) as string | undefined);
+  const subId = (chosen?.subscriptionUuid ?? chosen?.uuid ?? chosen?.id) as string | undefined;
 
   if (!subId) {
     const keys = subs && typeof subs === "object" ? Object.keys(subs as object).join(",") : typeof subs;
     return { budget, diag: `no subscription found (subscriptions response: ${list.length} rows; top-level: ${keys})` };
   }
   // Documented on GET subscriptions: startTime / endTime ("2021-05-01").
-  const day = (v: unknown) => (typeof v === "string" && /^d{4}-d{2}-d{2}/.test(v) ? v.slice(0, 10) : undefined);
-  const periodStart = budget?.periodStart ?? day(chosen?.startTime);
-  const periodEnd = budget?.periodEnd ?? day(chosen?.endTime);
-  return { subId, budget, periodStart, periodEnd };
+  const periodStart = budget?.periodStart ?? dayOf(chosen?.startTime);
+  const periodEnd = budget?.periodEnd ?? dayOf(chosen?.endTime);
+  const diag = `subscription ${String(chosen?.name ?? subId)} (${String(chosen?.status ?? "?")}, ${periodStart ?? "?"} → ${periodEnd ?? "?"}) of ${list.length}`;
+  return { subId, budget, periodStart, periodEnd, diag };
 }
 
 /** Keeps only cost rows that fall inside the subscription period (the cost API has no period filter). */
@@ -365,23 +392,27 @@ async function fetchOfficialCost(
   accountId: string,
   token: string,
   subscriptionId: string | undefined,
-): Promise<{ cost?: OfficialCost; budget?: OfficialBudget; capabilityCosts?: OfficialCapabilityCost[]; diag: string }> {
+): Promise<{ cost?: OfficialCost; budget?: OfficialBudget; capabilityCosts?: OfficialCapabilityCost[]; diag: string; subId?: string; periodStart?: string }> {
   let budget: OfficialBudget | undefined;
+  let subId: string | undefined;
+  let periodStart: string | undefined;
   try {
     const sub = await resolveSubscription(apiBase, accountId, token, subscriptionId);
     budget = sub.budget;
+    subId = sub.subId;
+    periodStart = sub.periodStart;
     if (!sub.subId) return { budget, diag: sub.diag ?? "no subscription found" };
 
     const cost = await getJson(`${apiBase}/sub/v2/accounts/${accountId}/subscriptions/${sub.subId}/cost`, token);
     const rows = inPeriod(findRows(cost) as Array<Record<string, unknown>>, sub.periodStart, sub.periodEnd);
     if (rows.length === 0) {
       const keys = cost && typeof cost === "object" ? Object.keys(cost as object).join(",") : typeof cost;
-      return { budget, diag: `cost endpoint returned no rows (top-level keys: ${keys})` };
+      return { budget, subId, periodStart, diag: `cost endpoint returned no rows (top-level keys: ${keys})` };
     }
 
     const agg = aggregateCostRows(rows);
     if (agg.matched === 0) {
-      return { budget, diag: `cost rows had no numeric value field (row keys: ${Object.keys(rows[0]).join(",")})` };
+      return { budget, subId, periodStart, diag: `cost rows had no numeric value field (row keys: ${Object.keys(rows[0]).join(",")})` };
     }
 
     const capabilityCosts = extractCapabilityCosts(rows);
@@ -397,10 +428,10 @@ async function fetchOfficialCost(
       },
       budget,
       capabilityCosts,
-      diag: `ok (${agg.matched}/${rows.length} rows, ${window}, ${capabilityCosts.length} capabilities)`,
+      diag: `ok · ${sub.diag ?? ""} · ${agg.matched}/${rows.length} rows, ${window}, ${capabilityCosts.length} capabilities`,
     };
   } catch (e) {
-    return { budget, diag: e instanceof Error ? e.message : "unknown error" };
+    return { budget, subId, periodStart, diag: e instanceof Error ? e.message : "unknown error" };
   }
 }
 
@@ -430,7 +461,7 @@ export default async function (): Promise<RateCardFunctionResponse> {
     const token = await authenticate(ssoUrl, client_id, client_secret, account_id);
 
     const accountRateCard = await fetchAccountRateCard(apiBase, account_id, token);
-    const { cost: officialCost, budget, capabilityCosts, diag } = await fetchOfficialCost(
+    const { cost: officialCost, budget, capabilityCosts, diag, subId, periodStart } = await fetchOfficialCost(
       apiBase, account_id, token, settings.subscription_id,
     );
 
@@ -452,9 +483,11 @@ export default async function (): Promise<RateCardFunctionResponse> {
 
     // Per-tenant split (same scope). Powers the tenant selector when the
     // account has more than one environment.
-    const env = officialCost?.subscriptionId
-      ? await fetchEnvironmentCosts(getJson, apiBase, account_id, officialCost.subscriptionId, token, officialCost.periodFrom)
-      : { environments: [], diag: "no subscription" };
+    // Independent of the aggregate /cost call: a failure there must not hide the tenant split.
+    const envSubId = officialCost?.subscriptionId ?? subId;
+    const env = envSubId
+      ? await fetchEnvironmentCosts(getJson, apiBase, account_id, envSubId, token, officialCost?.periodFrom ?? periodStart)
+      : { environments: [], diag: "no subscription found for the tenant split" };
     const envFields = { environmentCosts: env.environments, environmentCostsDiag: env.diag };
 
     // Manual commitment override wins when the API doesn't expose the budget.

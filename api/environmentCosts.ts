@@ -99,6 +99,29 @@ async function fetchNames(getJson: GetJson, apiBase: string, accountId: string, 
   return names;
 }
 
+/** Pages through /environments/cost for one window into the accumulator. */
+async function pullCosts(
+  getJson: GetJson,
+  base: string,
+  startTime: string,
+  endTime: string,
+  token: string,
+  acc: Map<string, Map<string, { key: string; name: string; byDay: Map<string, number> }>>,
+): Promise<void> {
+  let pageKey: string | undefined;
+  for (let i = 0; i < MAX_PAGES; i++) {
+    const url = pageKey
+      ? `${base}?page-key=${encodeURIComponent(pageKey)}`
+      : `${base}?startTime=${encodeURIComponent(startTime)}&endTime=${encodeURIComponent(endTime)}`;
+    const res = (await getJson(url, token)) as { data?: Array<{ environmentId?: string; cost?: CostRow[] }>; nextPageKey?: string };
+    for (const env of res.data ?? []) {
+      if (env.environmentId) addRows(acc, env.environmentId, env.cost ?? []);
+    }
+    pageKey = res.nextPageKey ?? undefined;
+    if (!pageKey) break;
+  }
+}
+
 export async function fetchEnvironmentCosts(
   getJson: GetJson,
   apiBase: string,
@@ -115,25 +138,30 @@ export async function fetchEnvironmentCosts(
   const endTime = new Date(now).toISOString().replace(/\.\d{3}Z$/, "Z");
 
   const acc = new Map<string, Map<string, { key: string; name: string; byDay: Map<string, number> }>>();
-  try {
-    let pageKey: string | undefined;
-    for (let i = 0; i < MAX_PAGES; i++) {
-      const base = `${apiBase}/sub/v3/accounts/${accountId}/subscriptions/${subId}/environments/cost`;
-      const url = pageKey
-        ? `${base}?page-key=${encodeURIComponent(pageKey)}`
-        : `${base}?startTime=${encodeURIComponent(startTime)}&endTime=${encodeURIComponent(endTime)}`;
-      const res = (await getJson(url, token)) as { data?: Array<{ environmentId?: string; cost?: CostRow[] }>; nextPageKey?: string };
-      for (const env of res.data ?? []) {
-        if (env.environmentId) addRows(acc, env.environmentId, env.cost ?? []);
-      }
-      pageKey = res.nextPageKey ?? undefined;
-      if (!pageKey) break;
+  const errors: string[] = [];
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // Full window first; if the API rejects it, fall back to the last 60 days
+  // (enough for the comparisons) so the selector still works.
+  const windows = [startTime, iso(Math.floor((now - 60 * DAY) / DAY) * DAY)].filter((v, i, arr) => arr.indexOf(v) === i);
+  let fetched = false;
+  for (const from of windows) {
+    try {
+      await pullCosts(getJson, `${apiBase}/sub/v3/accounts/${accountId}/subscriptions/${subId}/environments/cost`, from, endTime, token, acc);
+      fetched = true;
+      break;
+    } catch (e) {
+      errors.push(`${from.slice(0, 10)}: ${(e instanceof Error ? e.message : String(e)).slice(0, 180)}`);
+      acc.clear();
     }
-  } catch (e) {
-    return { environments: [], diag: e instanceof Error ? e.message : "environment cost unavailable" };
   }
 
-  const names = acc.size > 1 ? await fetchNames(getJson, apiBase, accountId, token) : new Map<string, { name: string; url?: string }>();
+  // Tenants of the account (optional scope): also lists tenants with no cost in the window.
+  const names = await fetchNames(getJson, apiBase, accountId, token);
+  for (const id of names.keys()) if (!acc.has(id)) acc.set(id, new Map());
+  if (!fetched && acc.size === 0) {
+    return { environments: [], diag: `environment cost failed — ${errors.join(" | ")}` };
+  }
+
   const environments: EnvironmentCost[] = [...acc.entries()].map(([environmentId, caps]) => {
     const capabilities = summarize(caps, isFinite(periodFromMs) ? periodFromMs : now - 30 * DAY);
     return {
@@ -145,5 +173,8 @@ export async function fetchEnvironmentCosts(
     };
   });
   environments.sort((a, b) => b.total - a.total);
-  return { environments, diag: `ok (${environments.length} environments${names.size ? ", names" : ", ids only"})` };
+  const parts = [`${environments.length} tenant(s)`, names.size ? "names via account-env-read" : "no names (account-env-read not granted)"];
+  if (!fetched) parts.push(`cost unavailable: ${errors.join(" | ")}`);
+  else if (errors.length) parts.push(`full window rejected, using 60 days: ${errors[0]}`);
+  return { environments, diag: parts.join("; ") };
 }

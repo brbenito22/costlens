@@ -8,6 +8,7 @@ import { Tile } from "./CostHero";
 import { PeriodCompare } from "./PeriodCompare";
 import { CapabilityDetailSheet } from "../../pages/CapabilityDetailSheet";
 import { useCostModel } from "../../hooks/useCostModel";
+import { CostDiagnostics } from "../CostDiagnostics";
 import { useTenant } from "../../context/TenantContext";
 import { useCurrency } from "../../context/CurrencyContext";
 import { fmtDelta } from "../../utils/format";
@@ -48,6 +49,8 @@ export const ScopedBilling: React.FC = () => {
       <GrailOnly what="Billed quantity, unit price and the app's own query cost">
         <span />
       </GrailOnly>
+
+      <CostDiagnostics />
 
       <CapabilityDetailSheet
         capability={row}

@@ -64,6 +64,8 @@ export interface RateCardState {
   officialByCap: Map<string, OfficialCapabilityCost>;
   /** Official cost per environment (tenant) of the account; empty when unavailable. */
   environmentCosts: EnvironmentCost[];
+  /** Why the per-tenant split is / isn't available (shown in Billing → Diagnostics). */
+  environmentCostsDiag: string | null;
 }
 
 function buildRates(card: RateCardResponse): CapabilityRate[] {
@@ -105,6 +107,7 @@ export function useRateCard(): RateCardState {
   const [officialBudget, setOfficialBudget] = useState<OfficialBudget | null>(null);
   const [officialCapCosts, setOfficialCapCosts] = useState<OfficialCapabilityCost[]>([]);
   const [environmentCosts, setEnvironmentCosts] = useState<EnvironmentCost[]>([]);
+  const [environmentCostsDiag, setEnvironmentCostsDiag] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -122,6 +125,7 @@ export function useRateCard(): RateCardState {
         setOfficialBudget(body.officialBudget ?? null);
         setOfficialCapCosts(body.officialCapabilityCosts ?? []);
         setEnvironmentCosts(body.environmentCosts ?? []);
+        setEnvironmentCostsDiag(body.environmentCostsDiag ?? null);
         if (body.error) setError(body.error);
       } catch (err) {
         if (cancelled) return;
@@ -157,6 +161,7 @@ export function useRateCard(): RateCardState {
       officialBudget,
       officialByCap: buildOfficialByCap(officialCapCosts),
       environmentCosts,
+      environmentCostsDiag,
     };
-  }, [card, isLoading, error, source, officialCost, officialCostDiag, officialBudget, officialCapCosts, environmentCosts]);
+  }, [card, isLoading, error, source, officialCost, officialCostDiag, officialBudget, officialCapCosts, environmentCosts, environmentCostsDiag]);
 }
