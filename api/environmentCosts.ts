@@ -37,6 +37,7 @@ type CapTotals = Map<string, { name: string; value: number; days: Map<string, nu
 const DAY = 86_400_000;
 const MAX_PAGES = 20;
 const PARALLEL = 4;
+const CHUNK = 30 * DAY;
 
 /** "HTTP 400: …" first — the URL in getJson's message pushed the status out of view. */
 export function shortError(e: unknown): string {
@@ -100,6 +101,39 @@ async function fetchWindow(
     key = next;
   }
   return { acc, warn: null };
+}
+
+/**
+ * Long windows are not reliable on this endpoint: a billing period of several
+ * months came back LOWER than the same tenant's last 30 days (field report).
+ * The period is therefore requested in chunks of at most 30 days and summed —
+ * the same window size that returns correct values for "last 30 days".
+ */
+async function fetchChunked(
+  getJson: GetJson,
+  base: string,
+  token: string,
+  from: number,
+  to: number,
+  envId?: string,
+): Promise<{ acc: Map<string, CapTotals>; warn: string | null }> {
+  const acc = new Map<string, CapTotals>();
+  const warns: string[] = [];
+  for (let a = from; a < to; a += CHUNK) {
+    const r = await fetchWindow(getJson, base, token, a, Math.min(a + CHUNK, to), envId);
+    if (r.warn) warns.push(r.warn);
+    for (const [env, caps] of r.acc) {
+      const into: CapTotals = acc.get(env) ?? new Map();
+      for (const [k, c] of caps) {
+        const cur = into.get(k) ?? { name: c.name, value: 0, days: new Map<string, number>() };
+        cur.value += c.value;
+        for (const [d, x] of c.days) cur.days.set(d, (cur.days.get(d) ?? 0) + x);
+        into.set(k, cur);
+      }
+      acc.set(env, into);
+    }
+  }
+  return { acc, warn: warns.length ? warns.join("; ") : null };
 }
 
 /** Optional friendly names + urls (account-env-read). Empty map when not permitted. */
@@ -189,11 +223,11 @@ export async function fetchEnvironmentCosts(
   const W = windows(periodFrom);
   const notes: string[] = [];
 
-  // 1) Discover environment ids: environment list (optional scope) + one billing-period call.
+  // 1) Discover environment ids: environment list (optional scope) + one last-30-days call.
   const list = await fetchEnvList(getJson, apiBase, accountId, token);
   let discovery = new Map<string, CapTotals>();
   try {
-    const d = await fetchWindow(getJson, base, token, W.period[0], W.period[1]);
+    const d = await fetchWindow(getJson, base, token, W.last30[0], W.last30[1]);
     discovery = d.acc;
     if (d.warn) notes.push(`discovery ${d.warn}`);
   } catch (e) {
@@ -207,7 +241,9 @@ export async function fetchEnvironmentCosts(
   const jobs = ids.flatMap((id) =>
     names.map((w) => async () => {
       try {
-        const r = await fetchWindow(getJson, base, token, W[w][0], W[w][1], id);
+        const r = w === "period"
+          ? await fetchChunked(getJson, base, token, W.period[0], W.period[1], id)
+          : await fetchWindow(getJson, base, token, W[w][0], W[w][1], id);
         if (r.warn) notes.push(`${w}/${id.slice(0, 8)} ${r.warn}`);
         return { id, w, caps: r.acc.get(id) };
       } catch (e) {
@@ -221,7 +257,7 @@ export async function fetchEnvironmentCosts(
   const environments: EnvironmentCost[] = ids.map((id) => {
     const per = {} as Record<keyof Windows, CapTotals | undefined>;
     for (const r of results) if (r.id === id) per[r.w] = r.caps;
-    per.period = per.period ?? discovery.get(id); // fall back to discovery data
+    per.last30 = per.last30 ?? discovery.get(id); // fall back to discovery data
     const capabilities = assemble(per);
     return {
       environmentId: id,

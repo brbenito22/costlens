@@ -86,7 +86,7 @@ export const CostHero: React.FC<CostHeroProps> = ({ model, signals, onShowSignal
         loading={loading}
         value={money(model.total)}
         info={t("cockpit.kpi.total.info")}
-        sub={model.aligned ? t("cockpit.kpi.total.subAligned", { from: model.periodFrom ?? "" }) : t("cockpit.kpi.total.sub30")}
+        sub={model.aligned ? t("cockpit.kpi.total.subAligned", { from: model.periodFrom ?? "" }) : model.isLoading ? "Billing period" : t("cockpit.kpi.total.sub30")}
       >
         <Sparkline values={model.totalSeries.map((p) => p.cost)} color={Colors.Border.Primary.Accent} width={220} height={30} />
       </Tile>
