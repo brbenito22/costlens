@@ -25,7 +25,7 @@ You will need exactly **two values**. Write them down first:
 | # | Value | Where you get it | Example format |
 |---|---|---|---|
 | ① | **Central tenant URL** | The tenant that will *receive* the data. Use the **classic** URL (`.live.dynatrace.com`), not `.apps.` | `https://abc12345.live.dynatrace.com` |
-| ② | **Credential id** | Created in step B2 below | `CREDENTIALS_VAULT-0123456789ABCDEF` |
+| ② | **Credential id** | Created in step 2 below | `CREDENTIALS_VAULT-0123456789ABCDEF` |
 
 Time needed: about **10 minutes** for the central tenant + **5 minutes per source tenant**.
 
@@ -33,7 +33,7 @@ Time needed: about **10 minutes** for the central tenant + **5 minutes per sourc
 
 ## Part A — Central tenant (do this ONCE)
 
-**A1. Create the token that allows receiving data**
+**Step 1 — Create the token that allows receiving data**
 
 1. Open the **central** tenant.
 2. Go to **Access tokens** (search "Access tokens" in the top search).
@@ -42,25 +42,25 @@ Time needed: about **10 minutes** for the central tenant + **5 minutes per sourc
 5. Scope: search and select **only** `bizevents.ingest` ("Ingest bizevents").
 6. Click **Generate token** and **copy the token** (it is shown only once).
 
-✅ You now have value ① (the central URL) and a token for step B1.
+✅ You now have value ① (the central URL) and a token for step 2.
 
 ---
 
 ## Part B — Each source tenant (repeat for every tenant you want to see)
 
-**B1. Store the token safely (Credential Vault)**
+**Step 2 — Store the token safely (Credential Vault)**
 
 1. Open the **source** tenant.
 2. Go to **Credential Vault** (search "Credential Vault").
 3. Click **Add credential**.
-4. Type: **Token**. Name: `costlens-central-ingest`. Paste the token from A1.
+4. Type: **Token**. Name: `costlens-central-ingest`. Paste the token from step 1.
 5. Make sure the credential is **usable by workflows / AppEngine** (in recent versions this is the
    credential scope option for *AppEngine* or *Workflows*; enable it).
 6. Save, then open the credential and **copy its id** (`CREDENTIALS_VAULT-…`).
 
 ✅ This is value ②.
 
-**B2. Allow the tenant to call the central tenant**
+**Step 3 — Allow the tenant to call the central tenant**
 
 1. Go to **Settings → General → Environment management → External requests**
    (or search "External requests").
@@ -68,13 +68,13 @@ Time needed: about **10 minutes** for the central tenant + **5 minutes per sourc
    `abc12345.live.dynatrace.com`.
 3. Save.
 
-**B3. Import the workflow**
+**Step 4 — Import the workflow**
 
 1. Download [`costlens-tenant-export.yaml`](costlens-tenant-export.yaml) from this repository.
 2. Open the **Workflows** app → **Upload** (top right) → choose the file.
 3. The workflow **"CostLens — tenant billing export"** opens with two tasks.
 
-**B4. Fill in the two values**
+**Step 5 — Fill in the two values**
 
 1. Click the task **`send_to_central`**.
 2. At the very top of the script, replace the two placeholders:
@@ -93,7 +93,7 @@ Time needed: about **10 minutes** for the central tenant + **5 minutes per sourc
 
 3. Click **Save** (top right).
 
-**B5. Test it now**
+**Step 6 — Test it now**
 
 1. Click **Run** (top right).
 2. Wait until both tasks are green.
@@ -151,13 +151,13 @@ uses) to turn them into cost.
 
 | What you see | Cause | Fix |
 |---|---|---|
-| `Fill in CENTRAL_URL…` / `Fill in CREDENTIAL_ID…` | Placeholders still in the script | Step B4 |
-| `Credential has no token` | Wrong credential type | Recreate it as type **Token** (B1) |
-| Error reading the credential (403 / not found) | Credential not usable by workflows, or wrong id | B1 step 5 and check the id |
-| `fetch failed` / host not allowed | Central host not in External requests | Step B2 (host only, no `https://`) |
-| `Central ingest failed: HTTP 401/403` | Token invalid or missing scope | New token with `bizevents.ingest` (A1) |
+| `Fill in CENTRAL_URL…` / `Fill in CREDENTIAL_ID…` | Placeholders still in the script | Step 5 |
+| `Credential has no token` | Wrong credential type | Recreate it as type **Token** (step 2) |
+| Error reading the credential (403 / not found) | Credential not usable by workflows, or wrong id | step 2, item 5 and check the id |
+| `fetch failed` / host not allowed | Central host not in External requests | Step 3 (host only, no `https://`) |
+| `Central ingest failed: HTTP 401/403` | Token invalid or missing scope | New token with `bizevents.ingest` (step 1) |
 | `send_to_central` is **skipped** | No billing usage yesterday in that tenant | Normal for an idle tenant |
-| No data in Part C | Wrong central URL (`.apps.` instead of `.live.`) or the run failed | Check B4 and the run log |
+| No data in Part C | Wrong central URL (`.apps.` instead of `.live.`) or the run failed | Check step 5 and the run log |
 
 ---
 
