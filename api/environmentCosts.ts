@@ -210,8 +210,9 @@ function windows(periodFrom: string | undefined): Windows {
   const p = periodFrom ? dayMs(periodFrom.slice(0, 10)) : NaN;
   return {
     period: [isFinite(p) ? p : today - 29 * DAY, end],
-    last30: [today - 29 * DAY, end],
-    prev30: [today - 59 * DAY, today - 29 * DAY],
+    // 30 complete days ending yesterday — Account Management's "Last 0-30 days".
+    last30: [today - 30 * DAY, today],
+    prev30: [today - 60 * DAY, today - 30 * DAY],
     // Complete UTC days only — a partial "today" would always read as a drop.
     week: [today - 7 * DAY, today],
     prevWeek: [today - 14 * DAY, today - 7 * DAY],

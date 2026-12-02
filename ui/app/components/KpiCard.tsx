@@ -89,7 +89,7 @@ export const KpiCard: React.FC<KpiCardProps> = ({
         ) : error ? (
           <Text textStyle="base-emphasized" style={{ color: Colors.Text.Critical.Default }}>N/A</Text>
         ) : (
-          <Heading level={2} style={{ margin: 0, lineHeight: 1.15 }}>
+          <Heading level={2} style={{ margin: 0, lineHeight: 1.15, whiteSpace: "nowrap", fontSize: "clamp(18px, 1.6vw, 26px)" }}>
             {value}
           </Heading>
         )}

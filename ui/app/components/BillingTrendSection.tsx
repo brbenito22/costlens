@@ -19,6 +19,8 @@ interface BillingTrendSectionProps {
   prevTotal: number;
   windowHours: number;
   binInterval: string;
+  /** Overrides the chart title (official daily series). */
+  chartTitle?: string;
 }
 
 /**
@@ -26,7 +28,7 @@ interface BillingTrendSectionProps {
  * delta KPI and the "ingest down but cost flat" explanation box.
  */
 export const BillingTrendSection: React.FC<BillingTrendSectionProps> = ({
-  series, isLoading, chartError, deltaError, totalDelta, prevTotal, windowHours, binInterval,
+  series, isLoading, chartError, deltaError, totalDelta, prevTotal, windowHours, binInterval, chartTitle,
 }) => {
   const rateCard = useRateCard();
   const { money } = useCurrency();
@@ -57,7 +59,7 @@ export const BillingTrendSection: React.FC<BillingTrendSectionProps> = ({
         />
       </Flex>
       <ConsumptionChart
-        title={`${t("billing.trend.title")} — ${fmtHours(windowHours)}`}
+        title={chartTitle ?? `${t("billing.trend.title")} — ${fmtHours(windowHours)}`}
         series={series}
         unit={rateCard.officialCost?.currency || rateCard.currency}
         isLoading={isLoading}

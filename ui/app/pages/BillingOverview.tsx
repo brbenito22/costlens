@@ -292,12 +292,13 @@ export const BillingOverview: React.FC<BillingOverviewProps> = () => {
       {/* ── Cost over time + previous-period comparison ──────────────────────── */}
       <ErrorBoundary label="Cost over time">
       <BillingTrendSection
-        series={totalCostSeries}
+        series={officialHeadline && model.totalSeries.length ? model.totalSeries.map((p) => ({ timestamp: p.timestamp, value: p.cost })) : totalCostSeries}
+        chartTitle={officialHeadline && model.totalSeries.length ? "Daily cost (official) · last 60 days" : undefined}
         isLoading={trendLoading}
         chartError={trendQ.error}
         deltaError={prevDetailQ.error}
-        totalDelta={totalDelta}
-        prevTotal={totalPrev30Display}
+        totalDelta={officialHeadline ? deltaOrNew(model.cost30 ?? 0, model.prev30 ?? 0) : totalDelta}
+        prevTotal={officialHeadline ? model.prev30 ?? 0 : totalPrev30Display}
         windowHours={timeRange.hours}
         binInterval={timeRange.binInterval}
       />

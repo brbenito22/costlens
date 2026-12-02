@@ -11,9 +11,9 @@ export const fmtDay = (ms: number) =>
 export interface PeriodLabels {
   /** Billing period to date, e.g. "10 Feb → today". */
   period: string;
-  /** Last 30 days incl. today, e.g. "3 Nov → today". */
+  /** Last 30 complete days, e.g. "2 Nov → 1 Dec" (Account Management's "Last 0-30 days"). */
   last30: string;
-  /** The 30 days before, e.g. "4 Oct → 2 Nov". */
+  /** The 30 days before, e.g. "3 Oct → 1 Nov". */
   prev30: string;
   /** Last 7 complete days, e.g. "25 Nov → 1 Dec". */
   week: string;
@@ -24,8 +24,8 @@ export function periodLabels(periodFrom: string | null | undefined): PeriodLabel
   const p = periodFrom ? Date.parse(`${periodFrom.slice(0, 10)}T00:00:00Z`) : NaN;
   return {
     period: isFinite(p) ? `${fmtDay(p)} → today` : `${fmtDay(today - 29 * DAY)} → today`,
-    last30: `${fmtDay(today - 29 * DAY)} → today`,
-    prev30: `${fmtDay(today - 59 * DAY)} → ${fmtDay(today - 30 * DAY)}`,
+    last30: `${fmtDay(today - 30 * DAY)} → ${fmtDay(today - DAY)}`,
+    prev30: `${fmtDay(today - 60 * DAY)} → ${fmtDay(today - 31 * DAY)}`,
     week: `${fmtDay(today - 7 * DAY)} → ${fmtDay(today - DAY)}`,
   };
 }
