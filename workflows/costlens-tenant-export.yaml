@@ -1,0 +1,145 @@
+# CostLens — tenant billing export (optional complement to the app)
+#
+# Runs in EACH tenant you want to see in detail. Once a day it summarizes the
+# tenant's own billing usage events (dt.system.events, ~0 GB scanned) by
+# capability and host, and sends the summary as business events to ONE
+# central tenant. There, a notebook / dashboard (or a future CostLens view)
+# shows host-level detail for every tenant side by side.
+#
+# Import: Workflows app → Upload (this YAML template) → fill in CENTRAL_URL and
+# CREDENTIAL_ID at the top of the "send_to_central" script.
+# Setup guide and prerequisites: workflows/README.md
+
+metadata:
+  version: "1"
+  dependencies:
+    apps:
+      - id: dynatrace.automations
+        version: ^1.840.0
+  inputs: []
+
+workflow:
+  title: "CostLens — tenant billing export"
+  description: >-
+    Daily summary of this tenant's billing usage events (by capability and host)
+    sent as bizevents to a central tenant. Complement to the CostLens app.
+  tasks:
+    summarize_billing:
+      name: summarize_billing
+      description: "Yesterday's billing usage per capability and host (dt.system.events, ~0 GB scanned)"
+      action: dynatrace.automations:execute-dql-query
+      input:
+        query: |-
+          fetch dt.system.events, from: now()@d - 1d, to: now()@d
+          | filter event.kind == "BILLING_USAGE_EVENT"
+          | summarize {
+              gib_hours         = sum(coalesce(billed_gibibyte_hours, 0.0)),
+              host_hours        = sum(coalesce(billed_host_hours, 0.0)),
+              pod_hours         = sum(coalesce(billed_pod_hours, 0.0)),
+              data_gib          = sum(coalesce(billed_bytes, 0.0) + coalesce(ingested_bytes, 0.0)) / 1073741824.0,
+              data_gib_avg      = avg(coalesce(billed_bytes, 0.0) + coalesce(ingested_bytes, 0.0)) / 1073741824.0,
+              data_points       = sum(coalesce(data_points, 0)),
+              sessions          = sum(coalesce(billed_sessions, 0)),
+              synthetic_actions = sum(coalesce(billed_synthetic_action_count, 0)),
+              billing_events    = count()
+            }, by: { capability = event.type, dt.entity.host }
+          | fieldsAdd host_name = entityName(dt.entity.host)
+          | limit 20000
+      position:
+        x: 0
+        y: 1
+      predecessors: []
+
+    send_to_central:
+      name: send_to_central
+      description: "Send the summary to the central tenant as bizevents (batches of 500)"
+      action: dynatrace.automations:run-javascript
+      input:
+        script: |-
+          import { execution } from '@dynatrace-sdk/automation-utils';
+          import { credentialVaultClient } from '@dynatrace-sdk/client-classic-environment-v2';
+          import { getEnvironmentId, getEnvironmentUrl } from '@dynatrace-sdk/app-environment';
+
+          // ───────────── FILL IN YOUR OWN ENVIRONMENT ─────────────
+          // Classic API base of the CENTRAL tenant that receives the data
+          // (no trailing slash), e.g. https://<your-central-tenant>.live.dynatrace.com
+          const CENTRAL_URL = '<YOUR_CENTRAL_TENANT_URL>';
+          // Credential Vault id (CREDENTIALS_VAULT-...) of a "Token" credential with
+          // a central-tenant API token that has the bizevents.ingest scope.
+          const CREDENTIAL_ID = '<YOUR_CREDENTIAL_VAULT_ID>';
+          // ─────────────────────────────────────────────────────────
+
+          const EVENT_TYPE = 'costlens.billing.daily';
+          const BATCH = 500;
+
+          export default async function ({ execution_id }) {
+            const ex = await execution(execution_id);
+            const centralUrl = CENTRAL_URL.replace(/\/+$/, '');
+            if (centralUrl.includes('<')) throw new Error('Fill in CENTRAL_URL at the top of the send_to_central script.');
+            if (CREDENTIAL_ID.includes('<')) throw new Error('Fill in CREDENTIAL_ID at the top of the send_to_central script.');
+
+            // Token lives in the Credential Vault — never in this script.
+            const cred = await credentialVaultClient.getCredentialsDetails({ id: CREDENTIAL_ID });
+            const token = cred.token;
+            if (!token) throw new Error('Credential has no token (use a "Token" credential with bizevents.ingest).');
+
+            const { records = [] } = await ex.result('summarize_billing');
+            const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+            const source = { environment: getEnvironmentId(), url: getEnvironmentUrl() };
+
+            const events = records.map((r) => ({
+              'event.provider': 'costlens',
+              'event.type': EVENT_TYPE,
+              'costlens.day': day,
+              'costlens.source.environment': source.environment,
+              'costlens.source.url': source.url,
+              capability: r.capability,
+              'host.id': r['dt.entity.host'] ?? null,
+              'host.name': r.host_name ?? null,
+              gib_hours: r.gib_hours,
+              host_hours: r.host_hours,
+              pod_hours: r.pod_hours,
+              data_gib: r.data_gib,
+              data_gib_avg: r.data_gib_avg,
+              data_points: r.data_points,
+              sessions: r.sessions,
+              synthetic_actions: r.synthetic_actions,
+              billing_events: r.billing_events,
+            }));
+
+            let sent = 0;
+            for (let i = 0; i < events.length; i += BATCH) {
+              const batch = events.slice(i, i + BATCH);
+              const res = await fetch(`${centralUrl}/api/v2/bizevents/ingest`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Api-Token ${token}` },
+                body: JSON.stringify(batch),
+              });
+              if (!res.ok) throw new Error(`Central ingest failed: HTTP ${res.status} ${await res.text()}`);
+              sent += batch.length;
+            }
+            return { day, source: source.environment, rows: records.length, sent };
+          }
+      position:
+        x: 0
+        y: 2
+      predecessors:
+        - summarize_billing
+      conditions:
+        states:
+          summarize_billing: OK
+        custom: "{{ result('summarize_billing').records | length > 0 }}"
+        else: SKIP
+
+  trigger:
+    schedule:
+      trigger:
+        type: cron
+        cron: "15 3 * * *"
+      timezone: "UTC"
+      isActive: true
+      isFaulty: false
+      nextExecution: null
+      filterParameters: {}
+      inputs: {}
+  schemaVersion: 3

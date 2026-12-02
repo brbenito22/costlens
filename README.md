@@ -96,6 +96,21 @@ reaches the browser. Without the account rate card the app uses Dynatrace public
 
 ---
 
+## Optional: detail from other tenants (workflow)
+
+CostLens shows **official cost per tenant** for the whole account. Host-level detail (cost per host,
+per capability per host) lives in each tenant's own Grail, which an app in another tenant cannot
+read. Two ways to get it:
+
+1. **Install CostLens in each tenant** — simplest, no extra cost; each tenant sees its own detail.
+2. **[`workflows/costlens-tenant-export.yaml`](workflows/)** — a workflow you import in each tenant
+   that, once a day, summarizes the tenant's billing usage events (~0 GB scanned) by capability and
+   host and sends them as bizevents (`costlens.billing.daily`) to one central tenant. Fill in your
+   own central tenant URL and Credential Vault id; setup steps and validation queries are in
+   [`workflows/README.md`](workflows/README.md).
+
+---
+
 ## Architecture
 
 ```
@@ -256,6 +271,7 @@ costlens/
 ├── main.tsx                   ← AppEngine entry point
 ├── api/
 │   └── get-rate-card.function.ts   ← App Function: OAuth → rate card + official cost
+├── workflows/                 ← optional: daily per-tenant billing export to a central tenant
 ├── settings/
 │   └── schemas/               ← rate-card-settings schema (OAuth config UI)
 └── ui/app/
