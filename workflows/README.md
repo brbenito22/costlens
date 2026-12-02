@@ -1,115 +1,196 @@
 # CostLens — tenant billing export (optional workflow)
 
-CostLens shows **official cost per tenant** for the whole account (Account Management API).
-What it cannot show for *other* tenants is the **detail** — cost per host, per capability per
-host, ingestion per source — because that lives in each tenant's own Grail, and an app in tenant A
-cannot query tenant B.
+> **Do you need this?** Only if you want **host-level cost detail from several tenants in one
+> place**. CostLens already shows the official cost of every tenant. If one tenant's own detail is
+> enough, just install CostLens in that tenant and skip this page.
 
-This workflow is an **optional complement**: it runs in each tenant you want in detail, summarizes
-that tenant's billing usage events once a day, and sends the summary to **one central tenant** as
-business events. In the central tenant you query everything in one place.
+## What it does — in one sentence
+
+Every day, in each tenant where you import it, the workflow reads yesterday's billing usage
+(cost drivers by **capability** and **host**) and sends that summary to **one central tenant**,
+where you can query all tenants together.
 
 ```
- Tenant A ─┐  daily: billing usage events            ┌─> notebook / dashboard
- Tenant B ─┼─> summarized by capability + host ──────┤   (all tenants, host-level)
- Tenant C ─┘  sent as bizevents (costlens.billing.daily) └─> central tenant
+ Tenant A ─┐
+ Tenant B ─┼──  once a day: billing summary  ──►  CENTRAL tenant  ──►  one notebook / dashboard
+ Tenant C ─┘     (capability × host, ~0 GB read)    (bizevents)          with every tenant's hosts
 ```
-
-**You do not need this to use CostLens.** Option 1 — install CostLens in each tenant — is simpler
-and free; use this workflow only if you want one central, detailed view.
 
 ---
 
-## What it sends
+## Before you start — fill in this table
 
-One bizevent per **day × capability × host** (rows without a host — e.g. Logs, Synthetic,
-AppEngine — are sent with `host.id = null`):
+You will need exactly **two values**. Write them down first:
 
-| Field | Meaning |
-|---|---|
-| `event.type` | `costlens.billing.daily` |
-| `costlens.day` | the summarized day (UTC, yesterday) |
-| `costlens.source.environment` / `costlens.source.url` | the tenant that sent it |
-| `capability` | billing capability (e.g. *Full-Stack Monitoring*) |
-| `host.id`, `host.name` | host the usage belongs to (when applicable) |
-| `gib_hours`, `host_hours`, `pod_hours` | host / Kubernetes billed quantities |
-| `data_gib`, `data_gib_avg` | ingested / retained volume (use `data_gib_avg` for *Retain* capabilities) |
-| `data_points`, `sessions`, `synthetic_actions`, `billing_events` | other billed quantities |
+| # | Value | Where you get it | Example format |
+|---|---|---|---|
+| ① | **Central tenant URL** | The tenant that will *receive* the data. Use the **classic** URL (`.live.dynatrace.com`), not `.apps.` | `https://abc12345.live.dynatrace.com` |
+| ② | **Credential id** | Created in step B2 below | `CREDENTIALS_VAULT-0123456789ABCDEF` |
 
-Quantities only — no prices. Multiply by your rate card in the central tenant (or let CostLens do
-it in a future central view).
-
-The DQL reads `dt.system.events` (billing usage events) and scans **~0 GB** — validated before
-publishing.
+Time needed: about **10 minutes** for the central tenant + **5 minutes per source tenant**.
 
 ---
 
-## Setup
+## Part A — Central tenant (do this ONCE)
 
-### In the CENTRAL tenant (receives the data)
+**A1. Create the token that allows receiving data**
 
-1. Create an **API token** with the scope **`bizevents.ingest`** (Access tokens → Generate new token).
-2. Note the tenant's classic API base URL, e.g. `https://<your-central-tenant>.live.dynatrace.com`.
+1. Open the **central** tenant.
+2. Go to **Access tokens** (search "Access tokens" in the top search).
+3. Click **Generate new token**.
+4. Name: `costlens-export-ingest`.
+5. Scope: search and select **only** `bizevents.ingest` ("Ingest bizevents").
+6. Click **Generate token** and **copy the token** (it is shown only once).
 
-### In EACH source tenant (sends the data)
+✅ You now have value ① (the central URL) and a token for step B1.
 
-1. **Credential Vault** → *Add credential* → type **Token** → paste the central token.
-   Make sure the credential can be used by workflows (credential scope / "allow access for
-   AppEngine and Workflows" — the exact option name varies by version; check the Credential Vault
-   page). Copy its id (`CREDENTIALS_VAULT-…`).
-2. **Allow the outbound call:** Settings → General → Environment management → **External requests**
-   → add the central tenant host (e.g. `<your-central-tenant>.live.dynatrace.com`, no `https://`).
-3. **Import the workflow:** Workflows app → **Upload** → `costlens-tenant-export.yaml`.
-4. Open the task **`send_to_central`** and fill in the two placeholders at the top of the script:
+---
+
+## Part B — Each source tenant (repeat for every tenant you want to see)
+
+**B1. Store the token safely (Credential Vault)**
+
+1. Open the **source** tenant.
+2. Go to **Credential Vault** (search "Credential Vault").
+3. Click **Add credential**.
+4. Type: **Token**. Name: `costlens-central-ingest`. Paste the token from A1.
+5. Make sure the credential is **usable by workflows / AppEngine** (in recent versions this is the
+   credential scope option for *AppEngine* or *Workflows*; enable it).
+6. Save, then open the credential and **copy its id** (`CREDENTIALS_VAULT-…`).
+
+✅ This is value ②.
+
+**B2. Allow the tenant to call the central tenant**
+
+1. Go to **Settings → General → Environment management → External requests**
+   (or search "External requests").
+2. Click **Add** and type the central host **without** `https://`, for example
+   `abc12345.live.dynatrace.com`.
+3. Save.
+
+**B3. Import the workflow**
+
+1. Download [`costlens-tenant-export.yaml`](costlens-tenant-export.yaml) from this repository.
+2. Open the **Workflows** app → **Upload** (top right) → choose the file.
+3. The workflow **"CostLens — tenant billing export"** opens with two tasks.
+
+**B4. Fill in the two values**
+
+1. Click the task **`send_to_central`**.
+2. At the very top of the script, replace the two placeholders:
 
    ```js
-   const CENTRAL_URL = '<YOUR_CENTRAL_TENANT_URL>';
-   const CREDENTIAL_ID = '<YOUR_CREDENTIAL_VAULT_ID>';
+   const CENTRAL_URL = '<YOUR_CENTRAL_TENANT_URL>';      // ← value ①
+   const CREDENTIAL_ID = '<YOUR_CREDENTIAL_VAULT_ID>';   // ← value ②
    ```
 
-5. **Run it once manually** and check the result of `send_to_central`
-   (`{ day, source, rows, sent }`). The schedule then runs daily at 03:15 UTC.
+   Example after editing:
 
-The workflow needs the usual Workflows permissions to run DQL on `dt.system.events`
-(`storage:system:read`) and to read the credential.
+   ```js
+   const CENTRAL_URL = 'https://abc12345.live.dynatrace.com';
+   const CREDENTIAL_ID = 'CREDENTIALS_VAULT-0123456789ABCDEF';
+   ```
+
+3. Click **Save** (top right).
+
+**B5. Test it now**
+
+1. Click **Run** (top right).
+2. Wait until both tasks are green.
+3. Open the result of **`send_to_central`**. You should see something like:
+
+   ```json
+   { "day": "2026-12-01", "source": "xyz98765", "rows": 42, "sent": 42 }
+   ```
+
+✅ Done. From now on it runs **automatically every day at 03:15 UTC** (change it in the trigger if
+you prefer another time).
 
 ---
 
-## Validate in the central tenant
+## Part C — See the data (central tenant)
+
+Open a **Notebook** in the central tenant and paste:
+
+**Did every tenant send yesterday's data?**
 
 ```dql
 fetch bizevents, from: now()-7d
 | filter event.type == "costlens.billing.daily"
-| summarize rows = count(), by: { costlens.source.environment, costlens.day }
-| sort costlens.day desc
+| summarize rows = count(), by: { tenant = costlens.source.environment, day = costlens.day }
+| sort day desc
 ```
 
-Host-level view across tenants:
+**Hosts driving cost, all tenants together**
 
 ```dql
 fetch bizevents, from: now()-30d
 | filter event.type == "costlens.billing.daily" and isNotNull(host.name)
 | summarize gib_hours = sum(gib_hours), host_hours = sum(host_hours),
-            by: { costlens.source.environment, host.name, capability }
+            by: { tenant = costlens.source.environment, host.name, capability }
 | sort gib_hours desc
 | limit 100
 ```
 
+**Usage per capability per tenant**
+
+```dql
+fetch bizevents, from: now()-30d
+| filter event.type == "costlens.billing.daily"
+| summarize gib_hours = sum(gib_hours), data_gib = sum(data_gib), sessions = sum(sessions),
+            by: { tenant = costlens.source.environment, capability }
+| sort tenant asc, gib_hours desc
+```
+
+The data contains **quantities, not money**. Multiply by your rate card (the same prices CostLens
+uses) to turn them into cost.
+
 ---
 
-## Cost and safety notes
+## Troubleshooting
 
-- **Reading** is ~free (billing usage events). **Ingesting** bizevents in the central tenant is
-  billed like any business event — the volume is small (one event per capability × host per day).
-- The token stays in the Credential Vault; the script never contains it.
-- Nothing personal is sent — only capability names, host ids/names and billed quantities.
+| What you see | Cause | Fix |
+|---|---|---|
+| `Fill in CENTRAL_URL…` / `Fill in CREDENTIAL_ID…` | Placeholders still in the script | Step B4 |
+| `Credential has no token` | Wrong credential type | Recreate it as type **Token** (B1) |
+| Error reading the credential (403 / not found) | Credential not usable by workflows, or wrong id | B1 step 5 and check the id |
+| `fetch failed` / host not allowed | Central host not in External requests | Step B2 (host only, no `https://`) |
+| `Central ingest failed: HTTP 401/403` | Token invalid or missing scope | New token with `bizevents.ingest` (A1) |
+| `send_to_central` is **skipped** | No billing usage yesterday in that tenant | Normal for an idle tenant |
+| No data in Part C | Wrong central URL (`.apps.` instead of `.live.`) or the run failed | Check B4 and the run log |
+
+---
+
+## What exactly is sent
+
+One business event per **day × capability × host** (usage without a host — Logs, Synthetic,
+AppEngine… — is sent with `host.id = null`):
+
+| Field | Meaning |
+|---|---|
+| `event.type` | always `costlens.billing.daily` |
+| `costlens.day` | the summarized day (UTC, yesterday) |
+| `costlens.source.environment`, `costlens.source.url` | the tenant that sent it |
+| `capability` | billing capability, e.g. *Full-Stack Monitoring* |
+| `host.id`, `host.name` | host the usage belongs to, when applicable |
+| `gib_hours`, `host_hours`, `pod_hours` | host / Kubernetes billed quantities |
+| `data_gib`, `data_gib_avg` | ingested volume; use `data_gib_avg` for *Retain* capabilities |
+| `data_points`, `sessions`, `synthetic_actions`, `billing_events` | other billed quantities |
+
+## Cost and safety
+
+- **Reading** costs ~nothing: the query uses billing usage events (`dt.system.events`), ~0 GB scanned.
+- **Receiving** in the central tenant is billed as business-event ingest; the volume is small
+  (one event per capability × host per day per tenant).
+- The token never appears in the script — it is read from the Credential Vault at run time.
+- No personal data: only capability names, host ids/names and billed quantities.
 
 ## Documentation
 
-- Workflows — upload / import templates: https://docs.dynatrace.com/docs/analyze-explore-automate/workflows
+- Workflows: https://docs.dynatrace.com/docs/analyze-explore-automate/workflows
 - Business events ingest API: https://docs.dynatrace.com/docs/dynatrace-api/environment-api/business-analytics-v2/post-an-event
 - Credential Vault: https://docs.dynatrace.com/docs/manage/credential-vault
-- External requests (allowlist for AppEngine / Workflows): https://docs.dynatrace.com/docs/platform/appengine/app-functions
+- Access tokens: https://docs.dynatrace.com/docs/manage/identity-access-management/access-tokens-and-oauth-clients/access-tokens
 
-> Validate the Credential Vault access option and the exact doc paths for your Dynatrace version
-> before rolling out to a customer.
+> Menu names and the Credential Vault access option can vary slightly between Dynatrace versions —
+> confirm them in the docs above before rolling out to a customer.
