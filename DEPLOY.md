@@ -17,8 +17,8 @@ Passo a passo para publicar o app no tenant Dynatrace do cliente.
 ## 1. Clonar o repositório
 
 ```bash
-git clone https://github.com/brbenito22/consumption-dashboard.git
-cd consumption-dashboard
+git clone https://github.com/brbenito22/costlens.git
+cd costlens
 ```
 
 ## 2. Configurar o tenant do cliente
