@@ -15,7 +15,7 @@ import {
 import { billingDetailByTypeQuery, billingCostTrendQuery, billingDetailByTypePrevQuery } from "../queries";
 import { normalizeCapabilityName } from "../constants/rateCard";
 import { domainOf, type CostDomain } from "../utils/costSignals";
-import { useTenant } from "../context/TenantContext";
+import { useTenant, ACCOUNT_SCOPE } from "../context/TenantContext";
 import { buildOfficialModel, officialLookup } from "../utils/officialModel";
 import { TIME_RANGE_OPTIONS, type TimeRangeOption } from "../types";
 
@@ -34,6 +34,9 @@ export interface CostRow extends CapabilityCost {
   series: CostTrendPoint[];
   /** True when `cost` comes verbatim from the Subscription API. */
   official: boolean;
+  /** Official week totals (last 7 complete days / the 7 before), when known. */
+  week?: number | null;
+  prevWeek?: number | null;
 }
 
 export interface CostModel {
@@ -77,6 +80,25 @@ function runRateFromTrend(total: CostTrendPoint[], binH: number): number | null 
   const last7 = complete.slice(-Math.max(1, Math.round(168 / binH)));
   const days = (last7.length * binH) / 24;
   return days >= 1 ? (last7.reduce((s, p) => s + p.cost, 0) / days) * 30 : null;
+}
+
+/**
+ * Whole-account view: the per-tenant split can leave out cost that Account
+ * Management books at account level (not tied to one tenant). Add that gap
+ * as its own row so the total equals the official account total.
+ */
+function withAccountLevel(m: CostModel, officialTotal: number | null): CostModel {
+  if (officialTotal === null || officialTotal <= m.total * 1.005) return m;
+  const gap = officialTotal - m.total;
+  const row: CostRow = {
+    capability: "Account-level (not tied to a tenant)",
+    quantity: 0, unitLabel: "", pricePerUnit: 0, cost: gap, unmatched: false,
+    domain: "other", share: 0, cost30: null, prev30: null, deltaPct: null, isNew: false,
+    series: [], official: true,
+  };
+  const rows = [...m.rows, row].map((r) => ({ ...r, share: (r.cost / officialTotal) * 100 }));
+  rows.sort((a, b) => b.cost - a.cost);
+  return { ...m, rows, total: officialTotal };
 }
 
 /** Cost model for another tenant / the whole account (official per-environment cost only). */
@@ -198,17 +220,24 @@ export function useCostModel(): CostModel {
     const grailLoading = detailQ.isLoading || trendQ.isLoading || d30Q.isLoading || p30Q.isLoading;
 
     // 1) Another tenant / whole account: official per-environment cost only.
-    if (tenant.multiTenant && !tenant.isCurrent) return officialScopeModel(tenant.selectedEnvironments, rateCard, w);
+    if (tenant.multiTenant && !tenant.isCurrent) {
+      const m = officialScopeModel(tenant.selectedEnvironments, rateCard, w);
+      return tenant.scope === ACCOUNT_SCOPE ? withAccountLevel(m, rateCard.officialCost?.total ?? null) : m;
+    }
 
     // 2) This tenant with its official per-environment slice (has DAILY values):
     //    official cost, Grail only adds quantity / unit price.
     if (tenant.selectedEnvironments.length > 0) {
+      const trend = computeCostTrend((trendQ.data as BillingTrendRow[]) ?? [], rateCard.ratesByName, binHoursOf(window.binInterval));
       const facts = new Map(
         computeCost((detailQ.data as BillingDetailRow[]) ?? [], rateCard.ratesByName, window.hours)
           .rows.filter((r) => !r.unmatched)
-          .map((r) => [normalizeCapabilityName(r.capability), { quantity: r.quantity, unitLabel: r.unitLabel, pricePerUnit: r.pricePerUnit }]),
+          .map((r) => [
+            normalizeCapabilityName(r.capability),
+            { quantity: r.quantity, unitLabel: r.unitLabel, pricePerUnit: r.pricePerUnit, series: trend.byCapability.get(r.capability) },
+          ]),
       );
-      return { ...officialScopeModel(tenant.selectedEnvironments, rateCard, w, facts), isLoading: rateCard.isLoading || detailQ.isLoading };
+      return { ...officialScopeModel(tenant.selectedEnvironments, rateCard, w, facts), isLoading: rateCard.isLoading || grailLoading };
     }
 
     // 3) Official per-capability totals (no per-environment split) or 4) Grail estimate.

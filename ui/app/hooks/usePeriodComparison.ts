@@ -63,6 +63,27 @@ const pctOf = (cur: number, prev: number) => (prev > 0.01 ? ((cur - prev) / prev
  * MONTH: reuses the cost model's last-30d / previous-30d values (official
  * Subscription API figures when the account rate card is configured).
  */
+/** Week comparison from official week totals (last 7 complete days vs the 7 before). */
+function officialWeek(rows: ReturnType<typeof useCostModel>["rows"], isLoading: boolean, error: string | null): PeriodComparison {
+  const todayStart = Math.floor(Date.now() / DAY) * DAY;
+  const out: ComparisonRow[] = rows
+    .filter((r) => (r.week ?? 0) > 0 || (r.prevWeek ?? 0) > 0)
+    .map((r) => {
+      const current = r.week ?? 0;
+      const previous = r.prevWeek ?? 0;
+      return { capability: r.capability, domain: r.domain, current, previous, diff: current - previous, pct: pctOf(current, previous), isNew: previous <= 0.01 && current > 0.01 };
+    });
+  const totalCurrent = out.reduce((s, r) => s + r.current, 0);
+  const totalPrevious = out.reduce((s, r) => s + r.previous, 0);
+  return {
+    isLoading, error, mode: "week",
+    currentLabel: `This week (${fmtDate(todayStart - 7 * DAY)} – ${fmtDate(todayStart - DAY)})`,
+    previousLabel: `Last week (${fmtDate(todayStart - 14 * DAY)} – ${fmtDate(todayStart - 8 * DAY)})`,
+    rows: out, totalCurrent, totalPrevious, totalPct: pctOf(totalCurrent, totalPrevious),
+    days: [], daysByCapability: new Map(),
+  };
+}
+
 export function usePeriodComparison(mode: ComparisonMode): PeriodComparison {
   const rateCard = useRateCard();
   const model = useCostModel();
@@ -95,7 +116,12 @@ export function usePeriodComparison(mode: ComparisonMode): PeriodComparison {
     // (this tenant's Grail trend does not apply there).
     // Official daily values whenever the per-environment split exists (other
     // scopes AND this tenant), so the comparison matches Account Management.
-    const otherScope = (tenant.multiTenant && !tenant.isCurrent) || tenant.selectedEnvironments.length > 0;
+    // Other tenants / whole account: official values only (no Grail there).
+    // This tenant keeps its Grail daily trend for the day-by-day bars, as before.
+    const otherScope = tenant.multiTenant && !tenant.isCurrent;
+    // The per-tenant API returns window TOTALS, not days: use the official
+    // week totals directly (no day-by-day bars) when no daily series exists.
+    if (otherScope && !model.rows.some((r) => r.series.length > 0)) return officialWeek(model.rows, isLoading, error);
     const byCapability = otherScope
       ? new Map(model.rows.map((r) => [r.capability, r.series]))
       : computeCostTrend((trendQ.data as BillingTrendRow[]) ?? [], rateCard.ratesByName, 24).byCapability;

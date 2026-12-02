@@ -57,7 +57,9 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return hit?.environmentId ?? rawEnvId;
   }, [environmentCosts, rawEnvId]);
   const [picked, setScope] = useState<string | null>(null);
-  const scope = picked ?? currentEnvId ?? ACCOUNT_SCOPE;
+  // Multi-tenant accounts open on the WHOLE account — the same view (and the
+  // same total) Account Management shows. Single-tenant: this tenant.
+  const scope = picked ?? (environmentCosts.length > 1 ? ACCOUNT_SCOPE : currentEnvId || ACCOUNT_SCOPE);
 
   const value = useMemo<TenantState>(() => {
     const multiTenant = environmentCosts.length > 1;

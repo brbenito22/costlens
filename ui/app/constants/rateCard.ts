@@ -82,7 +82,10 @@ export interface DailyCost { day: string; value: number }
 /** Official per-capability cost of ONE environment (tenant). */
 export interface EnvironmentCapabilityCost extends OfficialCapabilityCost {
   key: string;
-  /** Chronological daily cost (yyyy-mm-dd), covering at least the last 60 days. */
+  /** Last 7 complete days / the 7 before (each requested as its own window). */
+  week?: number;
+  prevWeek?: number;
+  /** Daily cost (yyyy-mm-dd) — only when the API returns day-split rows; often empty. */
   daily: DailyCost[];
 }
 

@@ -100,6 +100,11 @@ export const CapabilityDetailSheet: React.FC<CapabilityDetailSheetProps> = ({
     [t],
   );
 
+  // Other tenants / whole account: Account Management returns window totals
+  // only — no days, no quantities. Hide those sections instead of empty charts.
+  const hasDaily = weekDays.some((d) => d.current > 0 || d.previous > 0);
+  const noDetail = !hasDaily && costSeries.length === 0;
+
   const isOpen = Boolean(capability);
   const color = chartColor(colorIndex);
   const windowLabel = timeRange.label.replace(/^Last /, "").trim();
@@ -172,7 +177,7 @@ export const CapabilityDetailSheet: React.FC<CapabilityDetailSheetProps> = ({
           </Grid>
 
           {/* Week vs last week */}
-          {weekDays.length > 0 && (
+          {hasDaily && (
             <div style={{ borderRadius: 16, border: `1px solid ${Colors.Border.Neutral.Default}`, background: Colors.Background.Surface.Default, padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
               <Text textStyle="base-emphasized">Day by day — this week vs last week</Text>
               <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued }}>Each day next to the same weekday of the previous week. Red = higher than last week, green = lower.</Text>
@@ -180,10 +185,21 @@ export const CapabilityDetailSheet: React.FC<CapabilityDetailSheetProps> = ({
             </div>
           )}
 
+          {noDetail && (
+            <div style={{ borderRadius: 14, padding: "12px 16px", border: `1px dashed ${Colors.Border.Neutral.Default}` }}>
+              <Text textStyle="small" style={{ color: Colors.Text.Neutral.Subdued, lineHeight: 1.5 }}>
+                Daily breakdown and billed quantity are not available for this scope: Account Management returns totals per period, not per day.
+                They come from Grail and are shown when this tenant is selected.
+              </Text>
+            </div>
+          )}
+
           {/* Trends */}
           <Grid gridTemplateColumns="repeat(auto-fit, minmax(300px, 1fr))" gap={16}>
-            <ConsumptionChart title={t("capsheet.costOverTime")} series={costSeries} unit={currencySymbol} color={color} height={190} />
-            <ConsumptionChart title={t("capsheet.qtyOverTime")} series={qtySeries} unit={capability.unitLabel} color={color} height={190} />
+            {costSeries.length > 0 && <ConsumptionChart title={t("capsheet.costOverTime")} series={costSeries} unit={currencySymbol} color={color} height={190} />}
+            {capability.unitLabel && qtySeries.some((p) => p.value > 0) && (
+              <ConsumptionChart title={t("capsheet.qtyOverTime")} series={qtySeries} unit={capability.unitLabel} color={color} height={190} />
+            )}
           </Grid>
 
           <CollapsibleSection title={t("capsheet.binTable")} summary="Every interval with cost, quantity and change vs the previous interval">

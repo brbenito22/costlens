@@ -12,6 +12,8 @@ interface MergedCap {
   periodTotal: number;
   last30: number;
   prev30: number;
+  week: number;
+  prevWeek: number;
   byDay: Map<string, number>;
 }
 
@@ -21,8 +23,10 @@ export function mergeEnvironments(envs: EnvironmentCost[]): MergedCap[] {
   for (const e of envs) {
     for (const c of e.capabilities) {
       const k = normalizeCapabilityName(c.name);
-      const cur = m.get(k) ?? { name: c.name, periodTotal: 0, last30: 0, prev30: 0, byDay: new Map<string, number>() };
+      const cur = m.get(k) ?? { name: c.name, periodTotal: 0, last30: 0, prev30: 0, week: 0, prevWeek: 0, byDay: new Map<string, number>() };
       cur.periodTotal += c.periodTotal;
+      cur.week += c.week ?? 0;
+      cur.prevWeek += c.prevWeek ?? 0;
       cur.last30 += c.last30 ?? 0;
       cur.prev30 += c.prev30 ?? 0;
       for (const d of c.daily) cur.byDay.set(d.day, (cur.byDay.get(d.day) ?? 0) + d.value);
@@ -57,21 +61,25 @@ export interface OfficialModelResult {
  * that API, so they stay at 0 (the detail sheet shows cost and trends).
  */
 /** Grail facts to attach to an official row (current tenant only). */
-export interface GrailFacts { quantity: number; unitLabel: string; pricePerUnit: number }
+export interface GrailFacts { quantity: number; unitLabel: string; pricePerUnit: number; series?: CostTrendPoint[] }
 
 export function buildOfficialModel(envs: EnvironmentCost[], grail?: Map<string, GrailFacts>): OfficialModelResult {
   const merged = mergeEnvironments(envs).filter((c) => c.periodTotal > 0 || c.last30 > 0 || c.prev30 > 0);
   const total = merged.reduce((s, c) => s + c.periodTotal, 0);
   const totalByDay = new Map<string, number>();
   const rows: CostRow[] = merged.map((c) => {
-    const series: CostTrendPoint[] = [...c.byDay.entries()]
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([day, cost]) => {
-        totalByDay.set(day, (totalByDay.get(day) ?? 0) + cost);
-        return { timestamp: Date.parse(`${day}T00:00:00Z`), cost, quantity: 0 };
-      });
-    const d = deltaOrNew(c.last30, c.prev30);
     const g = grail?.get(normalizeCapabilityName(c.name));
+    // Daily SHAPE: official days when the API gives them, otherwise this
+    // tenant's Grail trend (sparklines, spikes, day bars). Totals stay official.
+    const official = [...c.byDay.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([day, cost]) => ({ timestamp: Date.parse(`${day}T00:00:00Z`), cost, quantity: 0 }));
+    const series: CostTrendPoint[] = official.length ? official : g?.series ?? [];
+    for (const p of series) {
+      const day = new Date(p.timestamp).toISOString().slice(0, 10);
+      totalByDay.set(day, (totalByDay.get(day) ?? 0) + p.cost);
+    }
+    const d = deltaOrNew(c.last30, c.prev30);
     return {
       capability: c.name,
       quantity: g?.quantity ?? 0,
@@ -87,6 +95,8 @@ export function buildOfficialModel(envs: EnvironmentCost[], grail?: Map<string, 
       isNew: d.isNew,
       series,
       official: true,
+      week: c.week,
+      prevWeek: c.prevWeek,
     };
   });
   rows.sort((a, b) => b.cost - a.cost);
