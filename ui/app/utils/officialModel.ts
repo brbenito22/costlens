@@ -110,8 +110,13 @@ export function buildOfficialModel(envs: EnvironmentCost[], grail?: Map<string, 
   // a day-split series is used only when the API itself returned daily values.
   const weekTotal = merged.reduce((s, c) => s + c.week, 0);
   const officialDaily = merged.some((c) => c.byDay.size > 0);
+  // Sanity check: a 7-day run-rate far from the 30-day cost means the week
+  // window is not reliable for this account — show nothing rather than a wrong number.
+  const last30Total = merged.reduce((s, c) => s + c.last30, 0);
+  const weekRate = (weekTotal / 7) * 30;
+  const plausible = last30Total <= 0 || (weekRate >= last30Total / 3 && weekRate <= last30Total * 2);
   const runRate30 = weekTotal > 0
-    ? (weekTotal / 7) * 30
+    ? plausible ? weekRate : null
     : officialDaily && last7.length >= 3 ? (last7.reduce((s, p) => s + p.cost, 0) / last7.length) * 30 : null;
 
   return {

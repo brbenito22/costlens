@@ -48,11 +48,25 @@ export function shortError(e: unknown): string {
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-function add(acc: Map<string, CapTotals>, envId: string, rows: CostRow[]) {
+/**
+ * Share of a cost row that falls inside the requested window. The API returns
+ * every booking that OVERLAPS the window, not clipped to it — a 7-day request
+ * came back with ~half of the 30-day cost. Rows with their own start/end are
+ * prorated by overlap; rows without them are kept whole.
+ */
+function overlapShare(r: CostRow, from: number, to: number): number {
+  const a = Date.parse(String(r.startTime ?? ""));
+  const b = Date.parse(String(r.endTime ?? ""));
+  if (!isFinite(a) || !isFinite(b) || b <= a) return 1;
+  const ov = Math.min(b, to) - Math.max(a, from);
+  return ov <= 0 ? 0 : Math.min(1, ov / (b - a));
+}
+
+function add(acc: Map<string, CapTotals>, envId: string, rows: CostRow[], from: number, to: number) {
   const caps: CapTotals = acc.get(envId) ?? new Map();
   for (const r of rows) {
-    const v = Number(r.value);
-    if (!isFinite(v)) continue;
+    const v = Number(r.value) * overlapShare(r, from, to);
+    if (!isFinite(v) || v === 0) continue;
     const key = String(r.capabilityKey ?? r.capabilityName ?? "unknown");
     const cur = caps.get(key) ?? { name: String(r.capabilityName ?? r.capabilityKey ?? "Unknown"), value: 0, days: new Map<string, number>() };
     cur.value += v;
@@ -79,7 +93,7 @@ async function fetchWindow(
   const acc = new Map<string, CapTotals>();
   const q = `startTime=${encodeURIComponent(iso(from))}&endTime=${encodeURIComponent(iso(to))}${envId ? `&environmentIds=${encodeURIComponent(envId)}` : ""}`;
   const eat = (p: Page) => {
-    for (const e of p.data ?? []) if (e.environmentId) add(acc, e.environmentId, e.cost ?? []);
+    for (const e of p.data ?? []) if (e.environmentId) add(acc, e.environmentId, e.cost ?? [], from, to);
     return p.nextPageKey ?? undefined;
   };
   let key = eat((await getJson(`${base}?${q}`, token)) as Page);
