@@ -50,14 +50,25 @@ async function authenticate(
   return json.access_token;
 }
 
+/**
+ * GET with retry: the Account Management API rate-limits (HTTP 429), and a
+ * dropped page silently lowered tenant totals. 429 / 5xx are retried with
+ * exponential backoff, honouring Retry-After when the API sends it.
+ */
 async function getJson(url: string, token: string): Promise<unknown> {
-  const res = await fetch(url, {
-    method: "GET",
-    redirect: "follow",
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error(`${url} → HTTP ${res.status}: ${await res.text()}`);
-  return res.json();
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, {
+      method: "GET",
+      redirect: "follow",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok) return res.json();
+    const retryable = res.status === 429 || res.status >= 500;
+    if (!retryable || attempt >= 6) throw new Error(`${url} → HTTP ${res.status}: ${await res.text()}`);
+    const after = Number(res.headers.get("retry-after"));
+    const wait = isFinite(after) && after > 0 ? after * 1000 : 1000 * 2 ** attempt;
+    await new Promise((r) => setTimeout(r, Math.min(20_000, wait) + Math.floor(Math.random() * 400)));
+  }
 }
 
 /** Account rate card (price list) from the Account Management API. */
@@ -197,7 +208,7 @@ function extractCapabilityCosts(rows: Array<Record<string, unknown>>): OfficialC
  * OFFICIAL per-capability costs via the documented `capabilityKeys` filter of
  * GET /cost — the response is time-bucketed (daily rows: startTime/endTime/
  * value) but carries NO capability field, so one request per capability is the
- * only way to attribute it. Requests run in chunks of 6 to stay polite with
+ * only way to attribute it. Requests run in chunks of 3 to stay polite with
  * the Account Management API; a failed key simply yields no row (fallback to
  * the Grail estimation for that capability — no regression).
  */
@@ -251,8 +262,8 @@ async function fetchPerCapabilityCosts(
     }
   };
 
-  for (let i = 0; i < capabilities.length; i += 6) {
-    const chunk = capabilities.slice(i, i + 6);
+  for (let i = 0; i < capabilities.length; i += 3) {
+    const chunk = capabilities.slice(i, i + 3);
     const results = await Promise.all(chunk.map(fetchOne));
     for (const r of results) if (r) out.push(r);
   }

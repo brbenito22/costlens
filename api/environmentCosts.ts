@@ -35,11 +35,38 @@ type Page = { data?: Array<{ environmentId?: string; cost?: CostRow[] }>; nextPa
 type CapTotals = Map<string, { name: string; value: number; days: Map<string, number> }>;
 
 const DAY = 86_400_000;
-const MAX_PAGES = 20;
+const MAX_PAGES = 60;
 const MAX_REQUESTS = 240;
-const PARALLEL = 6;
-/** 7-day requests come back complete; 30-day ones were cut to their first ~13 days. */
-const CHUNK = 7 * DAY;
+/**
+ * The Account Management API rate-limits (HTTP 429) — field diagnostics showed
+ * pages 6+ of a window and whole tenants failing with 429, which is what made
+ * tenant totals far below Account Management. So: few parallel calls, big
+ * pages (fewer calls) and retry with backoff on 429 / 5xx.
+ */
+const PARALLEL = 3;
+const PAGE_SIZE = 1000;
+const CHUNK = 14 * DAY;
+const RETRIES = 6;
+
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
+/** getJson with retry + exponential backoff on HTTP 429 (rate limit) and 5xx. */
+function withRetry(getJson: GetJson): GetJson {
+  return async (url, token) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await getJson(url, token);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (i >= RETRIES || !/HTTP (429|5\d\d)/.test(msg)) throw e;
+        await sleep(Math.min(20_000, 1000 * 2 ** i) + Math.floor(Math.random() * 400));
+      }
+    }
+  };
+}
+
+/** Set to false when the API rejects page-size, so later calls skip it. */
+let pageSizeAccepted = true;
 
 /** "HTTP 400: …" first — the URL in getJson's message pushed the status out of view. */
 export function shortError(e: unknown): string {
@@ -98,7 +125,15 @@ async function fetchWindow(
     for (const e of p.data ?? []) if (e.environmentId) add(acc, e.environmentId, e.cost ?? [], from, to);
     return p.nextPageKey ?? undefined;
   };
-  let key = eat((await getJson(`${base}?${q}`, token)) as Page);
+  let first: Page;
+  try {
+    first = (await getJson(`${base}?${q}${pageSizeAccepted ? `&page-size=${PAGE_SIZE}` : ""}`, token)) as Page;
+  } catch (e) {
+    if (!pageSizeAccepted || !/HTTP 400/.test(e instanceof Error ? e.message : String(e))) throw e;
+    pageSizeAccepted = false; // API does not take page-size — continue with its default
+    first = (await getJson(`${base}?${q}`, token)) as Page;
+  }
+  let key = eat(first);
   for (let i = 1; i < MAX_PAGES && key; i++) {
     const k = encodeURIComponent(key);
     let next: string | undefined;
@@ -317,6 +352,8 @@ export async function fetchEnvironmentCosts(
   const v2Base = `${apiBase}/sub/v2/accounts/${accountId}/subscriptions/${subId}/cost`;
   const W = windows(periodFrom);
   const notes: string[] = [];
+  getJson = withRetry(getJson);
+  pageSizeAccepted = true;
 
   // 1) Environment ids: environment list (optional scope) + one short discovery call.
   const list = await fetchEnvList(getJson, apiBase, accountId, token);
@@ -366,7 +403,7 @@ export async function fetchEnvironmentCosts(
   const parts = [
     `${environments.length} tenant(s)`,
     list.size ? "names via account-env-read" : "no names (account-env-read not granted)",
-    `${chunks} × 7-day requests per tenant`,
+    `${chunks} × 14-day windows per tenant${pageSizeAccepted ? "" : " (default page size)"}`,
     perEnv.join("; "),
   ];
   if (notes.length) parts.push(`warnings: ${notes.slice(0, 4).join(" | ")}${notes.length > 4 ? ` (+${notes.length - 4})` : ""}`);
