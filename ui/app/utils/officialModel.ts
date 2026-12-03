@@ -71,9 +71,16 @@ export function buildOfficialModel(envs: EnvironmentCost[], grail?: Map<string, 
     const g = grail?.get(normalizeCapabilityName(c.name));
     // Daily SHAPE: official days when the API gives them, otherwise this
     // tenant's Grail trend (sparklines, spikes, day bars). Totals stay official.
+    // Official cost per day + this tenant's billed quantity for the same UTC
+    // day from Grail (the Subscription API exposes cost only).
+    const qtyByDay = new Map<string, number>();
+    for (const p of g?.series ?? []) {
+      const day = new Date(p.timestamp).toISOString().slice(0, 10);
+      qtyByDay.set(day, (qtyByDay.get(day) ?? 0) + p.quantity);
+    }
     const official = [...c.byDay.entries()]
       .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([day, cost]) => ({ timestamp: Date.parse(`${day}T00:00:00Z`), cost, quantity: 0 }));
+      .map(([day, cost]) => ({ timestamp: Date.parse(`${day}T00:00:00Z`), cost, quantity: qtyByDay.get(day) ?? 0 }));
     const series: CostTrendPoint[] = official.length ? official : g?.series ?? [];
     for (const p of series) {
       const day = new Date(p.timestamp).toISOString().slice(0, 10);

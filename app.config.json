@@ -3,7 +3,7 @@
   "app": {
     "id": "my.consumption.dashboard",
     "name": "CostLens",
-    "version": "1.84.2",
+    "version": "1.84.4",
     "description": "See where your Dynatrace spend goes — cost, trends and signals.",
     "icon": "assets/icon.svg",
     "scopes": [

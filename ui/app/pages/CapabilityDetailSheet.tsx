@@ -83,7 +83,7 @@ export const CapabilityDetailSheet: React.FC<CapabilityDetailSheetProps> = ({
       rows.push({
         interval: new Date(p.timestamp).toLocaleString(),
         cost_fmt: money(p.cost),
-        qty_fmt: `${fmtNum(p.quantity, 2)} ${capability?.unitLabel ?? ""}`,
+        qty_fmt: p.quantity > 0 ? `${fmtNum(p.quantity, 2)} ${capability?.unitLabel ?? ""}` : "—",
         delta_fmt: fmtDelta(pct),
       });
     }
