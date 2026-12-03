@@ -29,7 +29,9 @@ function runQuery(query: string): Promise<unknown[]> {
   }
   const promise = queryExecutionClient
     .queryExecute({
-      body: { query, requestTimeoutMilliseconds: 60_000, fetchTimeoutSeconds: 60 },
+      // maxResultRecords: Grail's default (1,000) cut long billing periods —
+      // capabilities × days easily exceeds it and the newest days were dropped.
+      body: { query, requestTimeoutMilliseconds: 60_000, fetchTimeoutSeconds: 60, maxResultRecords: 100_000 },
     })
     .then((res) => (res.result?.records ?? []) as unknown[])
     .catch((err: Error) => {
